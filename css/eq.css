@@ -250,11 +250,16 @@
    -------------------------------------------------------------------------- */
 
 .eq__band--reset {
+  /* Sits just above the panel's top-right corner, outside the box, so it
+     never covers the 16k fader. Flush with the border (no gap) so the
+     .eq:hover state doesn't drop while the pointer moves up to it. */
   position: absolute;
-  top: 0;
+  bottom: 100%;
   right: 0;
   width: auto;
   padding: 0;
+  transform: scale(0.5);       /* half size */
+  transform-origin: bottom right;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--transition-fast);

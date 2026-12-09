@@ -120,10 +120,11 @@
 
 /* Play button reflects playing state via aria-pressed (set by
    player.js on the audio element's 'play'/'pause' events) — filled
-   teal while playing, same fill language as the feature toggles. */
+   teal with black (--color-slate) text, the same treatment as hover,
+   so pressed/active never reads any differently from hover. */
 .player__transport [data-action="play"][aria-pressed="true"] {
   background-color: var(--color-accent);
-  color: var(--color-bg-surface);
+  color: var(--color-slate);
 }
 
 /* Play/Pause/Stop icons are drawn as inline SVG in the HTML; this just
@@ -148,9 +149,11 @@
   cursor: pointer;
 }
 
+/* Expanded/active state matches hover exactly: solid teal fill, black
+   (--color-slate) text — never teal-on-teal and never white/muted. */
 .player__feature-toggle[aria-expanded="true"] {
-  background-color: var(--color-bg-surface);
-  color: var(--color-accent);
+  background-color: var(--color-accent);
+  color: var(--color-slate);
 }
 
 /* --------------------------------------------------------------------------
@@ -180,7 +183,7 @@
 
 .player__time {
   font-size: var(--fs-master);
-  color: var(--color-text-muted);
+  color: var(--color-accent);
   font-variant-numeric: tabular-nums; /* digits don't jiggle the layout as they change */
   flex-shrink: 0;
   min-width: 3.5ch;
@@ -322,7 +325,7 @@
   font-size: var(--fs-master);
   text-transform: uppercase;
   letter-spacing: var(--ls-ui);
-  color: var(--color-text-muted);
+  color: var(--color-accent);
   flex-shrink: 0;
   width: 5rem; /* fixed label column so both sliders align */
 }

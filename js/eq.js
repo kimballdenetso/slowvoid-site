@@ -132,6 +132,14 @@ export function initEQ(audioContext) {
     sliderWrap.addEventListener('pointerup', endDrag);
     sliderWrap.addEventListener('pointercancel', endDrag);
 
+    // Double-click resets just this band to 0dB (flat) — separate from
+    // the panel-wide "reset to flat" button below, which resets every
+    // band at once.
+    sliderWrap.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      applyValue(0);
+    });
+
     sliderWrap.appendChild(slider);
     band.append(sliderWrap, freqLabel);
     bandsEl.insertBefore(band, resetColumn);

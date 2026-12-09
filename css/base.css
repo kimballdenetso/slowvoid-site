@@ -58,9 +58,16 @@
      stylesheets should reference these, not the raw brand colors,
      so a future re-theme only touches this block) ---- */
   --color-bg: var(--color-black); /* page background, behind the .page-shell — see chrome.css .page-shell for the dark-teal wrapper fill and .panel--header for its own black override */
-  /*--color-bg-surface: var(--color-teal-dark);*/
-  --color-text: var(--color-off-white);
-  --color-text-muted: color-mix(in srgb, var(--color-off-white) 65%, var(--color-slate));
+  /* Was commented out, which left every var(--color-bg-surface) usage
+     site-wide (panels, page-shell, the panel-toggle buttons in
+     chrome.css, etc.) resolving as an undefined/invalid value —
+     restoring it as originally intended. */
+  --color-bg-surface: var(--color-teal-dark);
+  /* Text is teal, full stop — no off-white text anywhere on the site.
+     --color-off-white is reserved for non-text UI accents (the scrub
+     playhead, the accessibility focus ring, etc.), never for copy. */
+  --color-text: var(--color-accent);
+  --color-text-muted: color-mix(in srgb, var(--color-accent) 65%, var(--color-slate));
   --color-accent: var(--color-teal);
   --color-accent-strong: var(--color-red);
   --color-accent-strong-active: var(--color-red-dark);
@@ -364,10 +371,14 @@ a:focus-visible {
   color: var(--color-slate);
 }
 
+/* Active/pressed matches hover exactly (teal fill, black/--color-slate
+   text) — same rule as every other button, so this variant never shows
+   white text or a fill/text combo that differs between hover and
+   active. */
 .btn--accent:active,
 .btn--accent.is-active,
 .btn--accent[aria-pressed="true"] {
-  background-color: var(--color-accent-strong);
-  border-color: var(--color-accent-strong);
-  color: var(--color-off-white);
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-slate);
 }

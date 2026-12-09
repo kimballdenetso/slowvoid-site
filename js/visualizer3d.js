@@ -21,16 +21,42 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* --------------------------------------------------------------------------
    CONFIG — update these once the real model exists.
    -------------------------------------------------------------------------- */
 const MODEL_URL = 'assets/models/model.glb';
-const KNOB_MESH_NAME = 'Knob';        // rotated by the volume slider
+const DRACO_DECODER_PATH = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
+const FRAME_PADDING = 1.15; // >1 leaves breathing room around the model
+const KNOB_NAMES = ['Knob_1', 'Knob_2', 'Knob_3'];
+// Fader travel along its local axis, in model units. Paste the JSON from
+// the debug panel's "Copy min/max JSON" button here (min/max/axis).
+// min = offset at -12 dB (bottom), max = offset at +12 dB (top).
+// Every fader uses the default range below unless it has its own entry.
+const FADER_CONFIG = {
+  axis: 'y',
+  min: {},
+  max: {},
+  defaultMin: -0.1,
+  defaultMax: 0.1,
+};
+// Knob_1..3 follow the DJ filter's Amount / Freq / Q knobs (dj-filter.js).
+// Axis/flip/angles are tuned in the panel.
+const KNOB_SOURCES = ['amount', 'freq', 'q'];
+const KNOB_CONFIG = { axis: 'z', flip: true, minDeg: -125, maxDeg: 125 };
+const AXIS_VECTORS = {
+  x: new THREE.Vector3(1, 0, 0),
+  y: new THREE.Vector3(0, 1, 0),
+  z: new THREE.Vector3(0, 0, 1),
+};
+const _spin = new THREE.Quaternion();
+const FADER_NAMES = Array.from({ length: 10 }, (_, i) => `Fader_${String(i + 1).padStart(2, '0')}`);
 const REVEAL_MESH_NAME = 'EQReveal';  // shown/hidden by EQ activation
 
-const KNOB_MIN_DEGREES = -135;
-const KNOB_MAX_DEGREES = 135;
 const MAX_PARALLAX_RADIANS = 0.25; // how far cursor movement can rotate the whole model
 const PARALLAX_EASE = 0.06;        // lower = smoother/laggier follow
 
@@ -58,13 +84,38 @@ function initVisualizer3D() {
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
   camera.position.set(0, 0, 6);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
-  keyLight.position.set(3, 4, 5);
+  // Environment map: the model's materials are PBR and render near-black
+  // without one. Metals and the transmissive case need it most.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+
+  // Lighting (tuned in the debug panel, now fixed).
+  const LIGHTING = {
+    envIntensity: 0.2,
+    ambient: 0,
+    keyIntensity: 26.64,
+    keySize: 4,
+    keyColor: '#ccfeff',
+    keyPosition: [4.3, 5.8, -1.8],
+  };
+
+  scene.add(new THREE.AmbientLight(0xffffff, LIGHTING.ambient));
+  RectAreaLightUniformsLib.init();
+  const keyLight = new THREE.RectAreaLight(
+    LIGHTING.keyColor, LIGHTING.keyIntensity, LIGHTING.keySize, LIGHTING.keySize
+  );
+  keyLight.position.set(...LIGHTING.keyPosition);
+  keyLight.lookAt(0, 0, 0);
   scene.add(keyLight);
 
-  let modelRoot = null;
-  let knobMesh = null;
+  let modelRoot = null;   // pivot group at the model's center (rotated by parallax)
+  let modelSize = null;   // Vector3, used to frame the camera
+  let knobs = [];
+  let faders = [];        // [{ name, index, mesh, base: Vector3 }]
+  let knobBases = [];     // original rotations of knobs[]
+  let faderLive = true;   // false while the debug panel is driving the faders
+  let knobLive = true;    // same for the knobs
   let revealMesh = null;
 
   function resize() {
@@ -73,22 +124,77 @@ function initVisualizer3D() {
     renderer.setSize(rect.width, rect.height, false);
     camera.aspect = rect.width / rect.height;
     camera.updateProjectionMatrix();
+    frameModel();
+  }
+
+  // Environment strength. scene.environmentIntensity only exists in newer
+  // three.js builds, so the per-material value is set too for older ones.
+  function applyEnvIntensity() {
+    scene.environmentIntensity = LIGHTING.envIntensity;
+    if (!modelRoot) return;
+    modelRoot.traverse((o) => {
+      if (!o.isMesh) return;
+      [].concat(o.material).forEach((m) => {
+        if ('envMapIntensity' in m) m.envMapIntensity = LIGHTING.envIntensity;
+      });
+    });
+  }
+
+  // Pull the camera back just far enough to fit the whole model.
+  function frameModel() {
+    if (!modelSize) return;
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    const fitHeight = modelSize.y;
+    const fitWidth = modelSize.x / camera.aspect;
+    const distance =
+      (Math.max(fitHeight, fitWidth) * FRAME_PADDING) / (2 * Math.tan(fov / 2)) +
+      modelSize.z / 2;
+    camera.position.set(0, 0, distance);
+    camera.lookAt(0, 0, 0);
   }
 
   // --- Load the model ----------------------------------------------------
+  // The .glb uses Draco compression (required extension), so GLTFLoader
+  // needs a DRACOLoader or the load fails.
+  const draco = new DRACOLoader();
+  draco.setDecoderPath(DRACO_DECODER_PATH);
   const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
   loader.load(
     MODEL_URL,
     (gltf) => {
-      modelRoot = gltf.scene;
-      scene.add(modelRoot);
+      const model = gltf.scene;
 
-      knobMesh = modelRoot.getObjectByName(KNOB_MESH_NAME);
-      if (!knobMesh) {
-        console.warn(
-          `visualizer3d.js: no mesh named "${KNOB_MESH_NAME}" found — volume won't visibly rotate anything until the model has one.`
-        );
-      }
+      // The model isn't centered on its origin. Center it inside a pivot
+      // group so parallax rotation spins around the middle of the model.
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      modelSize = box.getSize(new THREE.Vector3());
+      model.position.sub(center);
+
+      modelRoot = new THREE.Group();
+      modelRoot.add(model);
+      scene.add(modelRoot);
+      applyEnvIntensity();
+
+      knobs = KNOB_NAMES.map((name) => {
+        const mesh = modelRoot.getObjectByName(name);
+        if (!mesh) console.warn(`visualizer3d.js: no mesh named "${name}" found.`);
+        return mesh;
+      });
+
+      knobBases = knobs.map((k) => (k ? k.quaternion.clone() : null));
+
+      faders = FADER_NAMES.map((name, i) => {
+        const mesh = modelRoot.getObjectByName(name);
+        if (!mesh) {
+          console.warn(`visualizer3d.js: no mesh named "${name}" found.`);
+          return null;
+        }
+        return { name, index: i, mesh, base: mesh.position.clone() };
+      }).filter(Boolean);
+      setupFaderDebug();
+      setupLiveWiring();
 
       revealMesh = modelRoot.getObjectByName(REVEAL_MESH_NAME);
       if (revealMesh) {
@@ -137,14 +243,6 @@ function initVisualizer3D() {
     targetRotationY = 0;
   });
 
-  // --- Volume → knob rotation ---------------------------------------------
-  document.addEventListener('volumechange', (event) => {
-    if (!knobMesh) return;
-    const value = Math.max(0, Math.min(1, event.detail.value)); // 0..1
-    const degrees = KNOB_MIN_DEGREES + value * (KNOB_MAX_DEGREES - KNOB_MIN_DEGREES);
-    knobMesh.rotation.z = THREE.MathUtils.degToRad(degrees);
-  });
-
   // --- EQ activation → reveal/hide ----------------------------------------
   document.addEventListener('eqactivated', () => {
     if (revealMesh) revealMesh.visible = true;
@@ -176,7 +274,150 @@ function initVisualizer3D() {
     renderer.render(scene, camera);
   }
 
+  // --- Live wiring: EQ sliders -> faders, DJ filter knobs -> knobs -------------
+  // Reads the existing DOM controls, so eq.js / dj-filter.js need no changes.
+  function faderOffsetFor(f, dB) {
+    const t = (dB + 12) / 24; // slider range is -12..12 dB
+    const lo = FADER_CONFIG.min[f.name] ?? FADER_CONFIG.defaultMin;
+    const hi = FADER_CONFIG.max[f.name] ?? FADER_CONFIG.defaultMax;
+    return lo + t * (hi - lo);
+  }
+
+  function syncFadersFromEQ() {
+    if (!faderLive) return;
+    const sliders = document.querySelectorAll('.eq__slider');
+    faders.forEach((f) => {
+      const slider = sliders[f.index];
+      if (!slider) return;
+      f.mesh.position.copy(f.base);
+      f.mesh.position[FADER_CONFIG.axis] += faderOffsetFor(f, parseFloat(slider.value));
+    });
+  }
+
+  function setKnobValue(i, value01) {
+    const mesh = knobs[i];
+    if (!mesh || !knobBases[i] || Number.isNaN(value01)) return;
+    const deg = KNOB_CONFIG.minDeg + value01 * (KNOB_CONFIG.maxDeg - KNOB_CONFIG.minDeg);
+    // Spin around the knob's own local axis, on top of its original orientation.
+    const angle = (KNOB_CONFIG.flip ? -1 : 1) * THREE.MathUtils.degToRad(deg);
+    _spin.setFromAxisAngle(AXIS_VECTORS[KNOB_CONFIG.axis], angle);
+    mesh.quaternion.copy(knobBases[i]).multiply(_spin);
+  }
+
+  function syncKnobsFromDOM() {
+    if (!knobLive) return;
+    KNOB_SOURCES.forEach((source, i) => {
+      const el = document.querySelector(`[data-knob="${source}"]`);
+      if (el) setKnobValue(i, parseFloat(el.getAttribute('aria-valuenow')));
+    });
+  }
+
+  function setupLiveWiring() {
+    // A real EQ interaction always takes over from the debug panel.
+    document.addEventListener('eq:changed', () => {
+      faderLive = true;
+      syncFadersFromEQ();
+    });
+    syncFadersFromEQ();
+
+    // dj-filter.js updates aria-valuenow on every knob change.
+    const observer = new MutationObserver(() => {
+      knobLive = true;
+      syncKnobsFromDOM();
+    });
+    KNOB_SOURCES.forEach((source) => {
+      const el = document.querySelector(`[data-knob="${source}"]`);
+      if (!el) console.warn(`visualizer3d.js: no [data-knob="${source}"] element found in the page.`);
+      if (el) observer.observe(el, { attributes: true, attributeFilter: ['aria-valuenow'] });
+    });
+    syncKnobsFromDOM();
+  }
+
+  // --- Fader debug panel -----------------------------------------------------
+  // Press D (or load with ?debug) to show. Offsets are added to each
+  // fader's original local position along the chosen axis.
+  function setupFaderDebug() {
+    if (!faders.length) return;
+    const state = { axis: 'y', master: 0, offsets: {}, min: {}, max: {} };
+    faders.forEach((f) => { state.offsets[f.name] = 0; });
+
+    const gui = new GUI({ title: 'Fader debug' });
+
+    function applyOffsets() {
+      faderLive = false;
+      FADER_CONFIG.axis = state.axis;
+      faders.forEach((f) => {
+        f.mesh.position.copy(f.base);
+        f.mesh.position[state.axis] += state.offsets[f.name];
+      });
+    }
+
+    gui.add(state, 'axis', ['x', 'y', 'z']).name('local axis').onChange(applyOffsets);
+    gui.add(state, 'master', -1, 1, 0.0005).name('ALL faders').onChange((v) => {
+      faders.forEach((f) => { state.offsets[f.name] = v; });
+      applyOffsets();
+      gui.controllersRecursive().forEach((c) => c.updateDisplay());
+    });
+
+    const per = gui.addFolder('Individual');
+    faders.forEach((f) => {
+      per.add(state.offsets, f.name, -1, 1, 0.0005).onChange(applyOffsets);
+    });
+
+    gui.add({
+      markMin: () => { Object.assign(state.min, state.offsets); Object.assign(FADER_CONFIG.min, state.offsets); },
+    }, 'markMin').name('Mark current as MIN');
+    gui.add({
+      markMax: () => { Object.assign(state.max, state.offsets); Object.assign(FADER_CONFIG.max, state.offsets); },
+    }, 'markMax').name('Mark current as MAX');
+    gui.add({
+      copy: () => navigator.clipboard.writeText(
+        JSON.stringify({ axis: state.axis, min: state.min, max: state.max, knob: KNOB_CONFIG }, null, 2)
+      ),
+    }, 'copy').name('Copy min/max JSON');
+    // Knob tuning: axis/flip/range, plus test sliders (0..1) to preview.
+    const knobFolder = gui.addFolder('Knobs');
+    knobFolder.add(KNOB_CONFIG, 'axis', ['x', 'y', 'z']).name('rotation axis').onChange(() => {
+      knobTest.forEach((v, i) => setKnobValue(i, v));
+    });
+    knobFolder.add(KNOB_CONFIG, 'flip').name('flip direction');
+    knobFolder.add(KNOB_CONFIG, 'minDeg', -360, 360, 1).name('min angle');
+    knobFolder.add(KNOB_CONFIG, 'maxDeg', -360, 360, 1).name('max angle');
+    const knobTest = [0.5, 0.5, 0.5];
+    KNOB_SOURCES.forEach((source, i) => {
+      knobFolder.add(knobTest, i, 0, 1, 0.01).name(`test Knob_${i + 1} (${source})`).onChange((v) => {
+        knobLive = false;
+        setKnobValue(i, v);
+      });
+    });
+
+    gui.add({
+      live: () => {
+        faderLive = true;
+        knobLive = true;
+        syncFadersFromEQ();
+        syncKnobsFromDOM();
+      },
+    }, 'live').name('Resume live EQ + knobs');
+
+    gui.add({
+      reset: () => {
+        faders.forEach((f) => { state.offsets[f.name] = 0; });
+        state.master = 0;
+        applyOffsets();
+        gui.controllersRecursive().forEach((c) => c.updateDisplay());
+      },
+    }, 'reset').name('Reset');
+
+    if (!new URLSearchParams(location.search).has('debug')) gui.hide();
+    document.addEventListener('keydown', (event) => {
+      if (event.key.toLowerCase() !== 'd' || event.target.closest('input, textarea')) return;
+      gui._hidden ? gui.show() : gui.hide();
+    });
+  }
+
   window.addEventListener('resize', resize);
+  applyEnvIntensity();
   resize();
   animate();
 }

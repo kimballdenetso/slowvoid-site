@@ -129,5 +129,8 @@
 .playlist__track-btn[aria-current="true"] .playlist__track-number,
 .playlist__track-btn[aria-current="true"] .playlist__track-title,
 .playlist__track-btn[aria-current="true"] .playlist__track-artist {
-  color: var(--color-bg-surface);
+  /* Was var(--color-bg-surface), an undefined variable that rendered
+     as white text — teal-fill rows need black (--color-slate) text,
+     same rule as every other filled control on the site. */
+  color: var(--color-slate);
 }

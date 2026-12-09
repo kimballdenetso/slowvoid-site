@@ -95,7 +95,8 @@ function formatFilterState({ type, frequency, centered }) {
  * css/dj-filter.css's .dj-filter__knob-dial).
  */
 function wireKnob(knobEl, initialValue01, onChange) {
-  let value01 = clamp(initialValue01, 0, 1);
+  const defaultValue01 = clamp(initialValue01, 0, 1);
+  let value01 = defaultValue01;
 
   function render() {
     const angle = ANGLE_MIN + value01 * (ANGLE_MAX - ANGLE_MIN);
@@ -144,6 +145,13 @@ function wireKnob(knobEl, initialValue01, onChange) {
       setValue(1);
       e.preventDefault();
     }
+  });
+
+  // Double-click resets the knob to whatever value it started at —
+  // center/flat for Frequency, the initial Q, 0 (fully dry) for Amount.
+  knobEl.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    setValue(defaultValue01);
   });
 
   render();

@@ -41,11 +41,13 @@ import './comments.js'; // self-initializing: wires its own DOM listeners on imp
    Add/reorder tracks here. Audio files live in /assets/audio/.
    -------------------------------------------------------------------------- */
 const TRACKS = [
-  { id: 'celest-01', title: 'Celest 01', artist: 'Celest', src: 'assets/audio/Celest_01.mp3' },
-  { id: 'celest-02', title: 'Celest 02', artist: 'Celest', src: 'assets/audio/Celest_02.mp3' },
-  { id: 'celest-03', title: 'Celest 03', artist: 'Celest', src: 'assets/audio/Celest_03.mp3' },
-  { id: 'celest-04', title: 'Celest 04', artist: 'Celest', src: 'assets/audio/Celest_04.mp3' },
-  { id: 'celest-05', title: 'Celest 05', artist: 'Celest', src: 'assets/audio/Celest_05.mp3' },
+  { id: '01', title: 'Roche Limit', artist: 'Bodies of Celest', src: 'assets/audio/Celest_01.mp3' },
+  { id: '02', title: 'Decent to SR388', artist: 'Bodies of Celest', src: 'assets/audio/Celest_02.mp3' },
+  { id: '03', title: 'The Aphelion Score', artist: 'Bodies of Celest', src: 'assets/audio/Celest_03.mp3' },
+  { id: '04', title: 'Threshold Shores', artist: 'Bodies of Celest', src: 'assets/audio/Celest_04.mp3' },
+  { id: '05', title: 'Solar Gravity', artist: 'Bodies of Celest', src: 'assets/audio/Celest_05.mp3' },
+  { id: '06', title: 'object that is me', artist: '[Single]', src: 'assets/audio/OTIM.mp3' },
+  { id: '07', title: 'Unreleased', artist: '[Single]', src: 'assets/audio/OTIM.mp3' },
 ];
 
 let audioContext;

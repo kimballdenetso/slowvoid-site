@@ -123,17 +123,14 @@
   gap: 0; /* was --space-2, which fought the border-overlap negative-margin technique in player.css (.player-toggles .btn + .btn) */
 }
 
-.player-toggles .panel-toggle {
-  background-color: color-mix(in srgb, var(--color-bg-surface) 55%, transparent);
-}
+/* No default fill — buttons stay transparent (teal border/text only,
+   from base.css's .btn) until hovered or expanded, see below. */
 
-/* Without this, the rule above (same specificity, and loaded after
-   base.css) was quietly winning over the site-wide .btn:hover fill on
-   every hover, since it isn't itself scoped to :hover — the buttons
-   never visibly filled teal on hover, they just kept this same dim
-   tint the whole time. */
-.player-toggles .panel-toggle:hover {
-  background-color: var(--color-teal);
+/* Hover AND expanded/active get identical treatment: solid teal fill,
+   black (--color-slate) text. */
+.player-toggles .panel-toggle:hover,
+.player-toggles .panel-toggle[aria-expanded="true"] {
+  background-color: var(--color-accent);
   color: var(--color-slate);
 }
 
