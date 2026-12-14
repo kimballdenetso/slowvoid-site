@@ -1,3 +1,9 @@
+/* PLAYER.CSS — player panel. Section order: player, viz, list, filter, eq. */
+
+/* ############################################################################
+   PART 1 OF 5 — PLAYER (transport + progress bar)
+   ############################################################################ */
+
 /* ==========================================================================
    PLAYER.CSS
    Styles the audio player: transport buttons, the scrubbable timing
@@ -69,7 +75,7 @@
 
 .player {
   display: grid;
-  grid-template-columns: max-content; /* column width = the wider of the two rows' own content width — in practice always the controls row, since the progress row's scrub input is absolutely positioned and contributes ~0 to its own max-content size */
+  grid-template-columns: minmax(0, 1fr); /* small sizes: one full-width column so the scrub bar fits the frame. layout.css (900px+) switches this back to max-content */ /* old note: column width = the wider of the two rows' own content width — in practice always the controls row, since the progress row's scrub input is absolutely positioned and contributes ~0 to its own max-content size */
   justify-content: center; /* centers that column within .player's full width */
   gap: var(--space-5);
   width: 100%;
@@ -94,7 +100,7 @@
 
 .player__row--top {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column; /* small sizes: transport on top, feature toggles stacked below. 900px+ puts them in one row (layout.css) */
   align-items: center;
   justify-content: center;
   gap: var(--space-4);
@@ -214,13 +220,8 @@
   pointer-events: none;
 }
 
-/* comments.js appends .comment-marker elements directly into this
-   element (positioned via inline `style.left`, see comments.css for
-   their own sizing/color) — position:relative above is what makes
-   that `left: NN%` land correctly, same as the old canvas-overlay
-   layout. Marker elements are appended after this input in the DOM,
-   so they paint on top of it and remain clickable in their own small
-   footprint while the rest of the bar still belongs to the input. */
+/* The native range input fills the timeline box; its track/thumb are
+   styled below. */
 .player__scrub-input {
   position: absolute;
   inset: 0;
@@ -231,21 +232,6 @@
   -webkit-appearance: none;
   background: transparent;
   cursor: pointer;
-}
-
-/* Vertically center the comment markers on the bar and bump them 2px
-   larger in each dimension than the playhead thumb (3px x 14px), so
-   they read as distinct blocks rather than blending with the
-   playhead. This selector is more specific than a bare .comment-marker
-   rule in comments.css, so it wins regardless of which stylesheet
-   loads last — but we don't have comments.css, so if it sizes markers
-   some other way (padding, font-size, a background-image, etc.)
-   rather than width/height, let us know and we'll match that instead. */
-.player__timeline .comment-marker {
-  top: 50%;
-  transform: translateY(-50%);
-  width: 5px;
-  height: 16px;
 }
 
 /* The fill: dark teal track, accent teal from 0 to --progress (player.js
@@ -423,4 +409,686 @@
   height: 12px;
   background-color: var(--color-text-muted);
   pointer-events: none;
+}
+
+
+/* ############################################################################
+   PART 2 OF 5 — VIZ (3D visualizer)
+   ############################################################################ */
+
+/* ==========================================================================
+   VISUALIZER3D.CSS
+   Sizes and positions the Three.js canvas for the interaction-driven 3D
+   model. Per the project plan, this model is NOT audio-reactive — it
+   responds to EQ activation (reveal), volume (knob rotation), and cursor
+   position (subtle parallax), all wired up in visualizer3d.js.
+
+   This file stays deliberately light: almost all of the visual richness
+   here comes from the 3D scene itself (Three.js), not CSS. CSS is only
+   responsible for giving that scene a correctly-sized, responsive box to
+   render into.
+
+   Expected markup contract:
+
+   <section class="visualizer3d" aria-hidden="true">
+     <canvas class="visualizer3d__canvas"></canvas>
+   </section>
+
+   aria-hidden is deliberate: the 3D model is decorative/atmospheric, not
+   informational, so it should not be exposed to assistive tech. If a
+   future revision adds meaningful state to it (e.g. it's the only
+   indicator of something), revisit this.
+   ========================================================================== */
+
+.visualizer3d {
+  position: relative;
+  width: 100%;
+  /* Mobile-first: a compact square-ish box so it doesn't push the player
+     below the fold on a phone. responsive.css opens this up at wider
+     breakpoints where there's vertical room to spare. */
+  aspect-ratio: 1 / 1;
+  max-height: 60vh;
+  overflow: hidden;
+}
+
+/* Now confirmed against chrome.css: .player-stage was repurposed into
+   just the bottom control strip (transport + toggles) and no longer
+   covers the area the 3D canvas fills. The actual container is
+   .player-panel-inner (see chrome.css "0.1 PLAYER PANEL"), which sits
+   inside the generic .panel class — and .panel's own background is
+   var(--color-bg-surface) (teal), which would otherwise show through
+   the canvas's alpha:true background before the model loads / if it
+   fails to load. This overrides that back to black, which is what the
+   3D scene expects behind it. */
+.player-panel-inner {
+  background-color: #000;
+}
+
+.player-panel-inner .visualizer3d {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: unset;
+  max-height: none;
+}
+
+.visualizer3d__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  /* The model itself should feel interactive even before anything is
+     wired up — a grab cursor signals "you can move around this" for the
+     cursor-parallax behavior. */
+  cursor: grab;
+}
+
+.visualizer3d__canvas:active {
+  cursor: grabbing;
+}
+
+/* Simple, unobtrusive loading state while the .glb/model + Three.js
+   bundle fetch — visualizer3d.js toggles this class off once the first
+   frame is rendered. Kept as a CSS-only pulse rather than a spinner
+   graphic to avoid pulling in another asset for a transient state. */
+.visualizer3d.is-loading .visualizer3d__canvas {
+  opacity: 0;
+}
+
+.visualizer3d.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 32px;
+  height: 32px;
+  border: var(--border-width) solid var(--color-teal-dark);
+  border-top-color: var(--color-accent);
+  animation: visualizer3d-spin 900ms linear infinite;
+}
+
+@keyframes visualizer3d-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visualizer3d.is-loading::after {
+    animation: none;
+  }
+}
+
+/* Fallback state if WebGL is unavailable or the model fails to load —
+   visualizer3d.js adds this class and inserts a message/still image in
+   place of the canvas rather than leaving a dead box. */
+.visualizer3d.has-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.visualizer3d__fallback-message {
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+
+/* ############################################################################
+   PART 3 OF 5 — LIST (track list)
+   ############################################################################ */
+
+/* ==========================================================================
+   PLAYLIST.CSS
+   Styles the track list — every track in main.js's TRACKS array,
+   selectable to jump straight to any track rather than only prev/next.
+
+   Depends on base.css for tokens. Markup is generated entirely by
+   playlist.js (same pattern as eq.js generating its band sliders) rather
+   than hand-written per track, so adding/removing tracks in main.js's
+   TRACKS array is the only edit needed.
+
+   No title, no border/background — this floats directly over the
+   player-stage image with only the track rows themselves visible.
+   Container sizing (shrink-to-fit, lower-right position, always-on
+   visibility instead of toggle-gated) is handled by the
+   #panel-tracklist override in css/chrome.css; everything in this file
+   is the look of the rows themselves.
+
+   Expected markup contract (built by playlist.js):
+
+   <section class="playlist" aria-label="Track list">
+     <ul class="playlist__list" role="list">
+       <li class="playlist__item">
+         <button class="playlist__track-btn" type="button" aria-current="true">
+           <span class="playlist__track-number">01</span>
+           <span class="playlist__track-info">
+             <span class="playlist__track-title">Celest 01</span>
+             <span class="playlist__track-artist">Celest</span>
+           </span>
+         </button>
+       </li>
+       <!-- one per track -->
+     </ul>
+   </section>
+   ========================================================================== */
+
+.playlist {
+  display: flex;
+  flex-direction: column;
+  width: max-content; /* hug the widest track row instead of filling the stage */
+  max-width: 100%;
+}
+
+.playlist__list {
+  display: flex;
+  flex-direction: column;
+  /* Mobile-first: cap the height and let it scroll rather than pushing
+     comments/everything below it far down the page on a long tracklist. */
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.playlist__track-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  /* Tightened from the original 44px tap-target minimum per request —
+     rows now pack closer together. Worth revisiting if this list is
+     ever the primary way touch visitors pick a track, since sub-44px
+     targets are harder to hit accurately. */
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.playlist__track-btn:hover {
+  color: var(--color-accent);
+}
+
+.playlist__track-btn:focus-visible {
+  outline: var(--border-width) solid var(--color-focus-ring);
+  outline-offset: -2px; /* inset, since the button already spans full width */
+}
+
+.playlist__track-number {
+  font-size: var(--fs-xs); /* 3pt below --fs-master, see base.css */
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  width: 2ch;
+}
+
+/* Title + artist sit on one line together (not stacked), so each
+   track occupies exactly one row — title truncates first if the two
+   don't both fit. */
+.playlist__track-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0; /* allow ellipsis truncation below to actually work */
+}
+
+.playlist__track-title {
+  font-size: var(--fs-xs); /* 3pt below --fs-master, see base.css */
+  color: var(--color-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.playlist__track-artist {
+  font-size: var(--fs-xs); /* 3pt below --fs-master, see base.css */
+  color: var(--color-accent);
+  text-transform: uppercase;
+  letter-spacing: var(--ls-ui);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Currently playing/selected track — set via aria-current="true" by
+   playlist.js on every 'trackchange' event, rather than a plain class,
+   so assistive tech gets the same signal sighted users see. Solid
+   teal fill is the only fill anywhere in this list; every other row
+   is fully transparent (see .playlist / .playlist__track-btn above). */
+.playlist__track-btn[aria-current="true"] {
+  background-color: var(--color-accent);
+}
+
+.playlist__track-btn[aria-current="true"] .playlist__track-number,
+.playlist__track-btn[aria-current="true"] .playlist__track-title,
+.playlist__track-btn[aria-current="true"] .playlist__track-artist {
+  /* Was var(--color-bg-surface), an undefined variable that rendered
+     as white text — teal-fill rows need black (--color-slate) text,
+     same rule as every other filled control on the site. */
+  color: var(--color-slate);
+}
+
+
+/* ############################################################################
+   PART 4 OF 5 — FILTER (DJ filter)
+   ############################################################################ */
+
+/* ==========================================================================
+   DJ-FILTER.CSS
+   The three-knob (Amount / Frequency / Q) control for js/dj-filter.js's
+   lowpass↔highpass sweep + wet-dry filter, hosted in the #panel-filter
+   floating card (see css/chrome.css's "FILTER PANEL" section for that
+   card's position/transparent-background override).
+
+   Each knob's ring is drawn as an SVG arc rather than a CSS border, and
+   deliberately left OPEN across the bottom ~120° — the travel the knob
+   can't physically reach — same as a hardware pot's mechanical stop
+   gap. The indicator is a dot riding directly on that ring (same
+   radius as the track), not a separate tick floating inside it. The
+   F/Q/A letter is a plain, non-rotating sibling so it always reads
+   upright regardless of knob position.
+
+   Sweep is 240° total, from the 8 o'clock position (value = min)
+   clockwise through 12 up to the 4 o'clock position (value = max) —
+   see dj-filter.js's ANGLE_MIN/ANGLE_MAX, which this file's
+   --knob-angle custom property mirrors. Center (12 o'clock, straight
+   up) is where the Frequency knob reads as "off" — see dj-filter.js.
+   ========================================================================== */
+
+.dj-filter {
+  display: flex;
+  flex-direction: column; /* knobs stacked vertically */
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1); /* names now sit inside each ring's open gap, so no extra room needed */
+  padding: var(--space-1);
+}
+
+.dj-filter__knob {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none; /* let pointer drags control the knob instead of scrolling the panel */
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+/* Static ring — never rotates. Drawn as an open arc (240° of a full
+   circle) so the bottom of the knob reads as a visible gap rather than
+   a closed circle, marking the dead zone the knob doesn't turn into. */
+.dj-filter__knob-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dj-filter__knob-track path {
+  fill: none;
+  stroke: var(--color-teal);
+  stroke-width: var(--border-width);
+  stroke-linecap: round;
+}
+
+/* Rotates as a whole from --knob-angle (set by dj-filter.js on every
+   drag/keyboard change). Only this layer rotates — the ring above and
+   the label below are siblings, so neither spins with it. */
+.dj-filter__knob-dial {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--knob-angle, 0deg));
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+/* Sits at the same radius as the track ring (26px out of the knob's
+   32px half-width/height), so it reads as riding the circle itself
+   rather than as an inner needle. */
+.dj-filter__knob-indicator {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background-color: var(--color-teal);
+}
+
+.dj-filter__knob-label {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-body);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: var(--ls-ui);
+  color: var(--color-teal);
+  pointer-events: none;
+}
+
+.dj-filter__knob:focus-visible {
+  outline: var(--border-width) solid var(--color-focus-ring);
+  outline-offset: 3px;
+}
+
+
+/* ############################################################################
+   PART 5 OF 5 — EQ (equalizer)
+   ############################################################################ */
+
+/* ==========================================================================
+   EQ.CSS
+   Styles the 10-band equalizer: the enable/disable toggle, the frequency-
+   response visualizer, and the ten vertical gain sliders.
+
+   Depends on base.css for tokens and the .btn component. No colors or
+   font-families are hardcoded here.
+
+   No title, no on/off toggle, no border/background — the EQ is
+   considered "on" whenever #panel-eq is open (its own panel-toggle
+   button in the player features row controls that; see js/eq.js,
+   which listens to that button instead of carrying a second one
+   in-panel), and it floats directly over the stage like the tracklist
+   card. No dB readout either — just the sliders and freq labels.
+
+   Expected markup contract (built in index.html, wired up by eq.js and
+   eq-visualizer.js):
+
+   <section class="eq" aria-label="10-band equalizer">
+
+     <div class="eq__visualizer">
+       <canvas class="eq__visualizer-canvas"></canvas>
+     </div>
+
+     <div class="eq__bands" role="group" aria-label="Frequency bands">
+       <div class="eq__band">
+         <input
+           class="eq__slider" id="band-31" type="range"
+           min="-12" max="12" step="0.5" value="0"
+           aria-orientation="vertical" aria-label="31 Hz gain"
+           data-freq="31"
+         />
+         <span class="eq__freq-label">31</span>
+       </div>
+       <!-- repeat for 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k -->
+
+       <div class="eq__band eq__band--reset">
+         <button class="btn btn--icon" data-action="eq-reset" aria-label="Reset EQ to flat">
+           <svg class="player__icon" aria-hidden="true">...</svg>
+         </button>
+       </div>
+     </div>
+
+   </section>
+
+   NOTE: eq.js dispatches 'eqactivated' / 'eqdeactivated' custom events
+   when #panel-eq's own toggle opens/closes it (consumed by
+   visualizer3d.js per the project plan) — that's JS wiring, not CSS.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. CONTAINER + HEADER
+   -------------------------------------------------------------------------- */
+
+.eq {
+  position: relative; /* anchors .eq__band--reset flush to this section's top-right corner */
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: max-content; /* was 100% — same shrink-to-fit collapse issue
+    as .eq-meter above, just not visibly broken here since the slider/
+    button children don't carry max-width:100% the way canvas/img do */
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--color-teal);
+  border-radius: 0;
+  backdrop-filter: blur(10px);
+}
+
+/* .eq__header, .eq__title, and .eq__toggle rules removed along with
+   those elements — the EQ no longer has its own title or a dedicated
+   on/off button. It's now considered "on" whenever #panel-eq is open
+   (see js/eq.js, which listens to that panel's own toggle button
+   instead of carrying a second one internally). */
+
+/* The frequency-response visualizer that used to live here (an
+   .eq__visualizer wrapper + this section's .eq__visualizer-canvas
+   rules) was moved out into its own #panel-spectrum card — see
+   css/chrome.css's "STANDALONE SPECTRUM ANALYZER" section and
+   js/spectrum-analyzer.js. Those old rules are removed rather than
+   left dead: they matched .eq__visualizer-canvas by class name alone
+   with no scoping, which was colliding with the real canvas (it
+   reuses that class) and forcing it out of flow via
+   position:absolute — collapsing its container to 0 width. */
+
+/* --------------------------------------------------------------------------
+   3. BAND ROW
+   Mobile-first: ten vertical faders don't comfortably fit a narrow
+   screen at a usable tap-target width, so this scrolls horizontally
+   with snap points. responsive.css removes the scroll and shows all
+   ten at once once there's enough width.
+   -------------------------------------------------------------------------- */
+
+.eq__bands {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  /* No extra bottom padding here anymore — it was stacking on top of
+     .eq's own uniform padding and made the section look bottom-heavy.
+     If a scrollbar reappears (mobile-first horizontal scroll, before
+     responsive.css turns it off) and clips against .eq's border, add
+     padding-bottom back to .eq itself instead so all four sides stay
+     equal. */
+}
+
+/* --------------------------------------------------------------------------
+   4. INDIVIDUAL BAND (vertical slider + gain readout + freq label)
+   -------------------------------------------------------------------------- */
+
+.eq__band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1); /* was --space-2 — tighter to the label per request */
+  flex-shrink: 0;
+  width: 1.375rem; /* half the original 2.75rem tap-target width, per request */
+  scroll-snap-align: start;
+}
+
+/* .eq__gain-value rule removed along with the dB readout element. */
+
+.eq__freq-label {
+  font-size: var(--fs-xs);
+  color: var(--color-accent);
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------------------------
+   5. VERTICAL RANGE INPUT
+   Built as a normal HORIZONTAL range input, then rotated with
+   transform — writing-mode-based vertical range inputs render
+   inconsistently across browsers (Safari in particular can fall back to
+   an oversized intrinsic size instead of respecting width/height), which
+   was overlapping and swallowing clicks meant for the transport buttons
+   below it. transform: rotate() has none of that inconsistency, since
+   it's just visual and every browser sizes the box before rotating it.
+
+   .eq__slider-wrap is the fixed-size box you actually see; .eq__slider
+   itself is authored at the WRAP's height x width (i.e. swapped) and
+   then rotated -90deg to stand upright, clipped by the wrap's overflow.
+   -------------------------------------------------------------------------- */
+
+.eq__slider-wrap {
+  position: relative;
+  width: 22px;    /* half the original 44px thickness, per request */
+  height: 60px;   /* fixed length, per request */
+  overflow: hidden;
+  /* All pointer interaction is handled here in JS (eq.js), not by the
+     native input's own click/drag handling — see the note on
+     .eq__slider below for why. touch-action: none stops the browser
+     from also trying to scroll/pan while a band is being dragged. */
+  touch-action: none;
+  cursor: pointer;
+}
+
+.eq__slider {
+  appearance: none;
+  -webkit-appearance: none;
+  /* Authored pre-rotation: width becomes the visible vertical LENGTH,
+     height becomes the visible vertical THICKNESS — swapped from the
+     wrap's own dimensions on purpose. */
+  width: 60px;
+  height: 22px;
+  margin: 0;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  transform-origin: center;
+  background: transparent;
+  /* Purely visual + a keyboard/ARIA target now. Browsers compute a
+     rotated range input's own click-to-value position using its
+     PRE-rotation layout axis, which in practice several engines get
+     wrong once neighboring bands sit only a few px apart — clicks were
+     registering on the wrong band. pointer-events: none here removes
+     the native input from hit-testing entirely; eq.js listens on
+     .eq__slider-wrap instead and sets .value directly from the pointer
+     position, which is unambiguous regardless of rotation. Arrow-key
+     stepping still works since focus is set programmatically and
+     keyboard input isn't affected by pointer-events. */
+  pointer-events: none;
+  /* Slider value increases left-to-right before rotation; rotate(-90deg)
+     turns that into bottom-to-top, matching how a physical EQ fader
+     reads (max at top). If this ever renders backwards in a browser,
+     flip the sign to rotate(90deg). */
+}
+
+.eq__slider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(
+    to right,
+    var(--color-accent) var(--fill, 50%),
+    var(--color-teal-dark) var(--fill, 50%)
+  );
+  border: 1px solid var(--color-teal-dark);
+}
+
+.eq__slider::-moz-range-track {
+  height: 4px;
+  background-color: var(--color-teal-dark);
+  border: 1px solid var(--color-teal-dark);
+}
+
+.eq__slider::-moz-range-progress {
+  background-color: var(--color-accent);
+  height: 4px;
+}
+
+.eq__slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 20px;
+  background-color: var(--color-accent);
+  border-radius: var(--radius);
+  cursor: grab;
+}
+
+.eq__slider::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  background-color: var(--color-accent);
+  border: none;
+  border-radius: var(--radius);
+  cursor: grab;
+}
+
+.eq__slider-wrap.is-dragging {
+  cursor: grabbing;
+}
+
+.eq__slider-wrap.is-dragging .eq__slider::-webkit-slider-thumb,
+.eq__slider-wrap.is-dragging .eq__slider::-moz-range-thumb {
+  background-color: var(--color-off-white);
+}
+
+.eq__slider:focus-visible {
+  outline: var(--border-width) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Zero-gain reference tick removed per request — bands no longer show
+   a marker for the flat/0dB position, just the slider and freq label. */
+
+/* --------------------------------------------------------------------------
+   6. RESET CONTROL
+   Sits at the end of the band row, same column width so it stays inside
+   the scroll-snap rhythm rather than looking bolted on.
+   -------------------------------------------------------------------------- */
+
+.eq__band--reset {
+  /* Sits just above the panel's top-right corner, outside the box, so it
+     never covers the 16k fader. Flush with the border (no gap) so the
+     .eq:hover state doesn't drop while the pointer moves up to it. */
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  width: auto;
+  padding: 0;
+  transform: scale(0.5);       /* half size */
+  transform-origin: bottom right;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+/* Visible on hover, and on focus-within so keyboard users tabbing to
+   the button itself don't lose it — opacity:0 alone would otherwise
+   leave it focusable-but-invisible. */
+.eq:hover .eq__band--reset,
+.eq:focus-within .eq__band--reset {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.eq__band--reset::after {
+  content: none; /* no zero-tick on the reset column */
+}
+
+/* Names inside the open gap at the bottom of each knob ring (text comes from each knob's data-name attribute),
+   replacing the old single letter inside the ring. */
+.dj-filter__knob::after {
+  content: attr(data-name);
+  position: absolute;
+  bottom: 6px; /* inside the open gap at the bottom of the ring */
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-body);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  letter-spacing: var(--ls-ui);
+  color: var(--color-teal);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dj-filter__knob-label {
+  display: none;
 }

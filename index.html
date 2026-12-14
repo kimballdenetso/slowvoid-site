@@ -12,18 +12,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
 
-  <!-- Load order matters: chrome.css and responsive.css load LAST so
-       their overrides win over the individual feature stylesheets. -->
+  <!-- Load order matters: layout.css loads LAST so its overrides
+       (page shell + breakpoints) win over the feature stylesheets. -->
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/player.css">
-  <link rel="stylesheet" href="css/playlist.css">
-  <link rel="stylesheet" href="css/eq.css">
-  <link rel="stylesheet" href="css/dj-filter.css">
-  <link rel="stylesheet" href="css/comments.css">
-  <link rel="stylesheet" href="css/admin.css">
-  <link rel="stylesheet" href="css/visualizer3d.css">
-  <link rel="stylesheet" href="css/chrome.css">
-  <link rel="stylesheet" href="css/responsive.css">
+  <link rel="stylesheet" href="css/layout.css">
 
   <!-- Three.js via CDN ESM builds, per visualizer3d.js's comment header
        — no bundler/build step, works as-is on Bluehost/MAMP. Pin the
@@ -71,49 +64,7 @@
        braces JS check too, since a resize/devtools override could
        otherwise reveal it under 900px. Closed by default — opened via
        the "Admin" button in the header (site-header). -->
-  <div class="side-panel side-panel--right">
-    <section class="admin-panel" id="admin-panel" aria-label="Comment admin" hidden>
-
-      <!-- Shown until a valid admin session exists. Posts to
-           api/admin_login.php (new endpoint — see project-plan.md
-           Section 3.6/5 for the existing password-gated admin.php
-           plan; this is the same password check, just returning a
-           token for JS instead of rendering server-side HTML). -->
-      <form class="admin-panel__login" id="admin-login-form">
-        <h3 class="admin-panel__title">Admin</h3>
-        <label class="visually-hidden" for="admin-password">Password</label>
-        <input
-          class="admin-panel__input"
-          id="admin-password"
-          name="password"
-          type="password"
-          placeholder="Password"
-          autocomplete="current-password"
-          required
-        >
-        <button class="btn" type="submit">Log in</button>
-        <p class="admin-panel__error" id="admin-login-error" hidden></p>
-      </form>
-
-      <!-- Shown once logged in. Lists every comment across every track
-           (api/comments_all.php — new endpoint, admin-token protected)
-           with inline edit + delete. Edit posts to api/comments_edit.php
-           (new); delete reuses the existing api/comments_delete.php,
-           extended to accept an admin_token alongside the visitor
-           owner_token, per project-plan.md's "delete button that calls
-           comments_delete.php with a matching admin token." -->
-      <div class="admin-panel__editor" id="admin-editor" hidden>
-        <div class="admin-panel__header">
-          <h3 class="admin-panel__title">Comments</h3>
-          <button class="btn btn--quiet" type="button" id="admin-logout">Log out</button>
-        </div>
-        <ul class="admin-panel__list" id="admin-comment-list">
-          <!-- admin.js renders <li class="admin-comment"> rows here -->
-        </ul>
-      </div>
-
-    </section>
-  </div>
+  <div class="side-panel side-panel--right"></div>
 
   <!-- Decorative, aria-hidden vertical wordmark strips (see
        css/chrome.css) — now rendered from the vector symbol above
@@ -207,7 +158,7 @@
                [data-knob] elements; only the markup lives here. -->
           <div class="floating-panel" id="panel-filter" data-panel="filter">
             <section class="dj-filter" aria-label="DJ filter">
-              <div class="dj-filter__knob" data-knob="amount" role="slider" tabindex="0"
+              <div class="dj-filter__knob" data-knob="amount" data-name="Amt" role="slider" tabindex="0"
                    aria-label="Filter amount" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-valuetext="0%">
                 <svg class="dj-filter__knob-track" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
                   <path d="M9.48 45 A26 26 0 1 1 54.52 45"></path>
@@ -215,7 +166,7 @@
                 <div class="dj-filter__knob-dial"><span class="dj-filter__knob-indicator"></span></div>
                 <span class="dj-filter__knob-label" aria-hidden="true">A</span>
               </div>
-              <div class="dj-filter__knob" data-knob="freq" role="slider" tabindex="0"
+              <div class="dj-filter__knob" data-knob="freq" data-name="Freq" role="slider" tabindex="0"
                    aria-label="Filter cutoff — left is low-pass, right is high-pass, center is off"
                    aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0" aria-valuetext="Off (flat)">
                 <svg class="dj-filter__knob-track" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
@@ -224,7 +175,7 @@
                 <div class="dj-filter__knob-dial"><span class="dj-filter__knob-indicator"></span></div>
                 <span class="dj-filter__knob-label" aria-hidden="true">F</span>
               </div>
-              <div class="dj-filter__knob" data-knob="q" role="slider" tabindex="0"
+              <div class="dj-filter__knob" data-knob="q" data-name="Band" role="slider" tabindex="0"
                    aria-label="Filter resonance" aria-valuemin="0.1" aria-valuemax="24" aria-valuenow="1" aria-valuetext="1.0">
                 <svg class="dj-filter__knob-track" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
                   <path d="M9.48 45 A26 26 0 1 1 54.52 45"></path>
@@ -299,18 +250,18 @@
                 </button>
               </div>
 
-              <!-- The four panel-toggle buttons (LIST/EQ/VIZ/FILTER).
+              <!-- The four panel-toggle buttons (VIZ/LIST/FILTER/EQ).
                    js/panels.js finds these the same way it always did
                    — by the shared .panel-toggle class and
                    [data-panel-toggle] attribute, not by their
                    container — so this group's position doesn't need
                    any JS changes. -->
               <div class="player-toggles" role="group" aria-label="Player features">
-                <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="tracklist" aria-expanded="true" aria-controls="panel-tracklist">LIST</button>
-                <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="eq" aria-expanded="false" aria-controls="panel-eq">EQ</button>
                 <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="spectrum" aria-expanded="false" aria-controls="panel-spectrum">VIZ</button>
+                <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="tracklist" aria-expanded="true" aria-controls="panel-tracklist">LIST</button>
                 <!-- Stub: no panel content/wiring yet, see #panel-filter above. -->
                 <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="filter" aria-expanded="false" aria-controls="panel-filter">FILTER</button>
+                <button class="btn player__feature-toggle panel-toggle" type="button" data-panel-toggle="eq" aria-expanded="false" aria-controls="panel-eq">EQ</button>
               </div>
             </div>
 
@@ -336,8 +287,12 @@
       </main>
     </div>
 
-    <!-- PANEL 3: COMMENTS -->
-    <div class="panel panel--comments">
+    <!-- PANEL 3: FOOTER -->
+    <div class="panel panel--footer">
+      <!-- Comments are switched off for now (hidden, unstyled). The markup
+           stays so js/comments.js still finds its elements and doesn't
+           break the rest of the page. -->
+      <div hidden>
       <section class="container comments" aria-label="Track comments">
         <h3 class="comments__title">Track Comments</h3>
 
@@ -385,6 +340,7 @@
           <!-- comments.js renders <li class="comment"> items here -->
         </ul>
       </section>
+      </div>
 
       <!-- FOOTER -->
       <footer class="site-footer">
@@ -403,7 +359,6 @@
   <script type="module" src="js/social.js"></script>
   <script type="module" src="js/parallax.js"></script>
   <script type="module" src="js/panels.js"></script>
-  <script type="module" src="js/admin.js"></script>
   <script type="module" src="js/visualizer3d.js"></script>
 
 </body>

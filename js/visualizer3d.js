@@ -25,6 +25,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { screenCanvas } from './spectrum-analyzer.js';
 
 /* --------------------------------------------------------------------------
    CONFIG — update these once the real model exists.
@@ -56,6 +57,19 @@ const AXIS_VECTORS = {
 const _spin = new THREE.Quaternion();
 const FADER_NAMES = Array.from({ length: 10 }, (_, i) => `Fader_${String(i + 1).padStart(2, '0')}`);
 const REVEAL_MESH_NAME = 'EQReveal';  // shown/hidden by EQ activation
+// The device's screen mesh, exactly as named in the .glb (node
+// 'Bool_Screen.002'). Its material gets REPLACED by the live
+// spectrum-analyzer canvas. Note GLTFLoader strips "." from node names
+// (it becomes 'Bool_Screen002'), so the lookup below sanitizes this
+// string the same way rather than matching it raw.
+const SCREEN_MESH_NAME = 'Bool_Screen.002';
+// In the .glb, this mesh's front face only uses a small, rotated island of
+// UV space (u 0.37-0.63, v 0-0.25), so a texture would show as a tiny
+// sideways crop. Re-project the UVs flat from the front instead. Set to
+// false once the screen face has been re-unwrapped to fill 0-1 in Blender.
+const SCREEN_REPROJECT_UVS = true;
+// The screen's texture source: a separate, offscreen canvas that
+// spectrum-analyzer.js draws into, so the on-page viz stays untouched.
 
 const MAX_PARALLAX_RADIANS = 0.25; // how far cursor movement can rotate the whole model
 const PARALLAX_EASE = 0.06;        // lower = smoother/laggier follow
@@ -117,6 +131,51 @@ function initVisualizer3D() {
   let faderLive = true;   // false while the debug panel is driving the faders
   let knobLive = true;    // same for the knobs
   let revealMesh = null;
+  let screenTexture = null; // CanvasTexture fed by the spectrum canvas
+
+  // Planar-project UVs along Z: u runs left->right, v runs top->bottom
+  // (glTF convention, matching flipY = false below). Every vertex of the
+  // slab gets a UV inside 0-1; the thin side/back faces just sample the
+  // texture's border pixels, which is the dark background.
+  function reprojectScreenUVs(geometry) {
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox;
+    const pos = geometry.attributes.position;
+    const uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      uv[i * 2] = (pos.getX(i) - min.x) / (max.x - min.x);
+      uv[i * 2 + 1] = (max.y - pos.getY(i)) / (max.y - min.y);
+    }
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
+
+  // Put the spectrum analyzer canvas on the device's screen mesh.
+  function setupScreen() {
+    const screen = modelRoot.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(SCREEN_MESH_NAME));
+    const source = screenCanvas;
+    if (!screen || !screen.isMesh) {
+      console.warn(`visualizer3d.js: no mesh named "${SCREEN_MESH_NAME}" found — screen texture skipped.`);
+      return;
+    }
+
+    screenTexture = new THREE.CanvasTexture(source);
+    screenTexture.colorSpace = THREE.SRGBColorSpace;
+    // glTF UVs have their origin at the top-left, so the default
+    // flipY = true would show the canvas upside down.
+    screenTexture.flipY = false;
+    screenTexture.anisotropy = renderer.capabilities.getMaxAnisotropy(); // sharper at steep tilt
+
+    if (SCREEN_REPROJECT_UVS) reprojectScreenUVs(screen.geometry);
+
+    // Unlit + untonemapped so the screen glows at full brightness
+    // regardless of the scene lighting.
+    screen.material = new THREE.MeshBasicMaterial({ map: screenTexture, toneMapped: false });
+
+    // For the `aspect` option in main.js's initSpectrumAnalyzer call.
+    screen.geometry.computeBoundingBox();
+    const size = screen.geometry.boundingBox.getSize(new THREE.Vector3());
+    console.info(`visualizer3d.js: screen aspect (width/height) = ${(size.x / size.y).toFixed(3)}`);
+  }
 
   function resize() {
     const rect = container.getBoundingClientRect();
@@ -195,6 +254,7 @@ function initVisualizer3D() {
       }).filter(Boolean);
       setupFaderDebug();
       setupLiveWiring();
+      setupScreen();
 
       revealMesh = modelRoot.getObjectByName(REVEAL_MESH_NAME);
       if (revealMesh) {
@@ -270,6 +330,9 @@ function initVisualizer3D() {
         modelRoot.rotation.y = currentRotationY;
       }
     }
+
+    // The spectrum canvas redraws every frame; tell three.js to re-upload it.
+    if (screenTexture) screenTexture.needsUpdate = true;
 
     renderer.render(scene, camera);
   }
