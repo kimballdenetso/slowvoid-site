@@ -25,7 +25,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import GUI from 'three/addons/libs/lil-gui.module.min.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { screenCanvas } from './spectrum-analyzer.js';
+import { screenCanvas } from './visuals.js';
 
 /* --------------------------------------------------------------------------
    CONFIG — update these once the real model exists.

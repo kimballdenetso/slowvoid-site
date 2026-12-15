@@ -213,6 +213,34 @@
   border: none;
 }
 
+/* Filter visualizer: frequency-response curve (js/filter-visualizer.js).
+   Mirror of the spectrum card on the RIGHT side: same 10% / 10% anchor,
+   same padding, same size (the JS sizes the canvas to the spectrum
+   meter x1.5), and the same z-index: -1 so it renders behind the 3D
+   model. Shown/hidden by the JS following #panel-filter's .is-open. */
+.filter-viz {
+  position: absolute;
+  right: 10%;
+  top: 10%;
+  z-index: -1;
+  padding: var(--space-3);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-6px);
+  transition: opacity var(--transition-base), transform var(--transition-base);
+}
+
+.filter-viz.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.filter-viz__canvas {
+  display: block;
+}
+
 /* EQ card: the inner .eq element (css/eq.css) now carries its own
    teal border/blur (see eq.css), so the outer .floating-panel stays
    fully chrome-free here to avoid a redundant second box around it —

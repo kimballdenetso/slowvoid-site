@@ -1,4 +1,24 @@
 /* ==========================================================================
+   VISUALS.JS
+   The 2D visualizers drawn from the audio, in one file:
+     1. SPECTRUM ANALYZER   LED-block meter (page canvas + 3D device screen)
+                                         initSpectrumAnalyzer(), screenCanvas
+     2. FILTER VISUALIZER   frequency-response curve for the DJ filter,
+                            drawn behind the 3D model       initFilterVisualizer()
+   The 3D scene itself stays in visualizer3d.js (it pulls Three.js from a
+   CDN, so it is kept separate: if that download ever fails, nothing here
+   or in the player is affected). visualizer3d.js imports screenCanvas
+   from this file.
+   ========================================================================== */
+
+import { getFilterState, filterMagnitude } from './audio.js';
+
+
+/* ############################################################################
+   PART 1 OF 2 — SPECTRUM ANALYZER
+   ############################################################################ */
+
+/* ==========================================================================
    SPECTRUM-ANALYZER.JS
    Replaces the old EQ-response-curve visualizer with a classic
    late-90s/2000s LED-block spectrum analyzer: one column per band,
@@ -310,4 +330,147 @@ function startSpectrum(canvas, analyserNode, options = {}) {
   } catch (err) {
     console.error('initSpectrumAnalyzer setup error:', err);
   }
+}
+
+
+/* ############################################################################
+   PART 2 OF 2 — FILTER VISUALIZER
+   Draws #filter-viz; shows whenever #panel-filter is open. Reads the knob values
+   dj-filter writes (aria-valuenow) and uses its model, so audio and visual match.
+   ############################################################################ */
+
+const SCALE = 1.5;            // same 1.5x as the spectrum meter (layout.css .eq-meter)
+const HEIGHT = 0.5;           // half the spectrum meter's height (width still matches it)
+const FALLBACK = { w: 168, h: 90 };
+const F_MIN = 20, F_MAX = 20000;
+const DB_MIN = -36, DB_MAX = 27;
+
+/** Call once from app.js init(); no-ops if the filter panel markup is missing. */
+export function initFilterVisualizer() {
+  const panel = document.getElementById('panel-filter');
+  const wrap = document.getElementById('filter-viz');
+  const canvas = wrap ? wrap.querySelector('canvas') : null;
+  if (!panel || !wrap || !canvas) return;
+
+  const ctx = canvas.getContext('2d');
+  const knob = (name) => panel.querySelector(`[data-knob="${name}"]`);
+  let queued = false;
+
+  // Knob positions (0..1, written to aria-valuenow by dj-filter.js) -> filter state.
+  function readState() {
+    const num = (name, fallback) => {
+      const el = knob(name);
+      const x = el ? parseFloat(el.getAttribute('aria-valuenow')) : NaN;
+      return Number.isFinite(x) ? x : fallback;
+    };
+    return getFilterState(num('amount', 0), num('freq', 0.5), num('q', 0.3));
+  }
+
+  // Match the spectrum meter's size so both visualizers are the same size.
+  function measure() {
+    const ref = document.querySelector('.eq-meter .eq__visualizer-canvas');
+    const w = (ref && ref.offsetWidth) || FALLBACK.w;
+    const h = (ref && ref.offsetHeight) || FALLBACK.h;
+    return { w: Math.round(w * SCALE), h: Math.round(h * SCALE * HEIGHT) };
+  }
+
+  const xOf = (f, W) => (Math.log(f / F_MIN) / Math.log(F_MAX / F_MIN)) * W;
+  const yOf = (db, H) => {
+    const c = Math.max(DB_MIN, Math.min(DB_MAX, db));
+    return H - ((c - DB_MIN) / (DB_MAX - DB_MIN)) * H;
+  };
+
+  function draw() {
+    queued = false;
+    const { w: W, h: H } = measure();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const teal = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-teal').trim() || '#73CBC5';
+    const dark = getComputedStyle(document.documentElement)
+      .getPropertyValue('--color-teal-dark').trim() || '#2C434D';
+    const p = readState();
+
+    // Grid: decade lines (100, 1k, 10k) + 0 dB line
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = dark;
+    ctx.setLineDash([2, 3]);
+    [100, 1000, 10000].forEach((f) => {
+      const x = Math.round(xOf(f, W)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    });
+    const y0 = Math.round(yOf(0, H)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(W, y0); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Curves (log-spaced frequency, one sample per pixel)
+    const curve = (params) => {
+      const out = [];
+      for (let x = 0; x <= W; x++) {
+        const f = F_MIN * Math.pow(F_MAX / F_MIN, x / W);
+        const db = 20 * Math.log10(Math.max(filterMagnitude(f, params), 1e-6));
+        out.push([x, yOf(db, H)]);
+      }
+      return out;
+    };
+
+    // Response curve
+    const pts = curve(p);
+
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = teal;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = teal;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Cutoff marker (square on the spike)
+    if (p.amount > 0.001) {
+      const fc = p.fc;
+      const db = 20 * Math.log10(Math.max(filterMagnitude(fc, p), 1e-6));
+      ctx.fillStyle = teal;
+      ctx.fillRect(Math.round(xOf(fc, W)) - 3, Math.round(yOf(db, H)) - 3, 6, 6);
+    }
+  }
+
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(draw);
+  }
+
+  function syncOpen() {
+    const open = panel.classList.contains('is-open');
+    wrap.classList.toggle('is-open', open);
+    if (open) schedule();
+  }
+
+  // Show/hide with the filter card
+  new MutationObserver(syncOpen).observe(panel, { attributes: true, attributeFilter: ['class'] });
+
+  // Redraw when knob values change
+  new MutationObserver(schedule).observe(panel, {
+    subtree: true, attributes: true, attributeFilter: ['aria-valuenow', 'aria-valuetext'],
+  });
+  ['pointerdown', 'pointermove', 'pointerup', 'keydown', 'wheel'].forEach((ev) =>
+    panel.addEventListener(ev, schedule, { passive: true })
+  );
+  window.addEventListener('resize', schedule);
+
+  syncOpen();
+  schedule();
 }

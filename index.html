@@ -78,7 +78,7 @@
 
   <!-- Shared audio element — no native controls; every control on the
        page is custom (player.js / eq.js / panner-volume.js) and drives
-       this element directly. main.js swaps its `src` on track change. -->
+       this element directly. app.js swaps its `src` on track change. -->
   <audio id="track-audio" preload="metadata"></audio>
 
   <!-- PAGE SHELL — the three organizing panels (header / player /
@@ -152,7 +152,7 @@
           <!-- FEATURE: DJ-style filter — three knobs (Amount/
                Frequency/Q) driving js/dj-filter.js's lowpass↔highpass
                sweep + wet-dry blend, spliced into the audio chain
-               between the EQ and volume/pan stages (see js/main.js's
+               between the EQ and volume/pan stages (see js/app.js's
                buildAudioGraph). dj-filter.js wires the drag/keyboard
                behavior and rotation itself by querying these
                [data-knob] elements; only the markup lives here. -->
@@ -184,6 +184,14 @@
                 <span class="dj-filter__knob-label" aria-hidden="true">Q</span>
               </div>
             </section>
+          </div>
+
+          <!-- FILTER VISUALIZER: frequency-response curve drawn by
+               js/visuals.js. Sits behind the 3D model on the
+               right, same size/padding as the spectrum meter, and shows
+               whenever #panel-filter is open. -->
+          <div class="filter-viz" id="filter-viz" aria-hidden="true">
+            <canvas class="filter-viz__canvas"></canvas>
           </div>
 
           <!-- FEATURE: volume / balance — looked up globally (by
@@ -350,15 +358,13 @@
 
   </div>
 
-  <!-- main.js imports player.js, eq.js, spectrum-analyzer.js, panner-volume.js,
-       playlist.js, and comments.js directly. social.js and parallax.js are
-       fully independent (by design) and load as their own modules.
-       panels.js is new and only handles opening/closing the floating
-       overlay cards above — it doesn't touch audio or player state. -->
-  <script type="module" src="js/main.js"></script>
-  <script type="module" src="js/social.js"></script>
-  <script type="module" src="js/parallax.js"></script>
-  <script type="module" src="js/panels.js"></script>
+  <!-- app.js is the entry point: it contains the player, playlist, panels,
+       social links and parallax, and imports audio.js (EQ, DJ filter, volume/pan)
+       and visuals.js (spectrum meter, filter visualizer). comments.js is imported
+       too (comments are switched off in the UI for now).
+       visualizer3d.js stays separate because it loads Three.js from a CDN: if that
+       download fails, the player and everything else still work. -->
+  <script type="module" src="js/app.js"></script>
   <script type="module" src="js/visualizer3d.js"></script>
 
 </body>
