@@ -86,18 +86,43 @@ const PER_OCTAVE_CEILING_DROP_DB = 4;
  */
 export const screenCanvas = document.createElement('canvas');
 
-// Look for the device screen. Any key can be overridden by passing
-// { screen: { ... } } as initSpectrumAnalyzer's third argument.
+// Screen layout (all values in "grid units"; the canvas is drawn at
+// scale x these). Top to bottom on the 3D screen:
+//   - album art (square, top right) + text block (top left)
+//   - filter curve  (half the spectrum's height, same width)
+//   - spectrum      (half its old height, anchored to the bottom)
 const SCREEN_LOOK = {
   scale: 8,            // pixel multiplier on the backing canvas (lower = lighter on the GPU)
   aspect: 1.624,       // width/height of the screen mesh
-  margin: 14,          // padding around the grid and title, in grid units
+  margin: 14,          // padding around everything, in grid units
   background: '#000',  // opaque, otherwise the screen renders black
   setCssSize: false,
   anchor: 'bottom',    // 'center' | 'bottom'
-  title: true,         // current track title along the top
-  titleSize: 12,
+  blockH: BLOCK_H / 2, // spectrum block height: half of the page meter's...
+  rowGap: GAP / 2,     // ...and half the row gap, so the whole grid is half as tall
+  info: true,          // draw track number / title / album / artwork
+  filterGap: 4,        // space between spectrum, filter curve and art
+  textSize: 12 * 0.6,  // 60% of the old 12-unit title
+  artRes: 24,          // artwork is shrunk to artRes x artRes, then scaled up unsmoothed
+  crt: true,           // scanlines + vignette over everything on the screen
+  crtPitch: 1,         // distance between scanlines, in grid units (smaller = finer lines)
+  crtDark: 0.35,       // scanline darkness, 0..1
+  crtVignette: 0.45,   // edge darkening, 0..1 (0 = off)
 };
+
+/* --------------------------------------------------------------------------
+   Current track, as announced by app.js's 'trackchange' event
+   (detail.track = the TRACKS entry, detail.index, detail.total).
+   -------------------------------------------------------------------------- */
+let currentTrack = null;
+let currentIndex = 0;
+let trackTotal = 0;
+document.addEventListener('trackchange', (event) => {
+  const d = event.detail || {};
+  currentTrack = d.track || null;
+  currentIndex = d.index || 0;
+  trackTotal = d.total || 0;
+});
 
 /**
  * @param {HTMLCanvasElement} canvas the existing on-page viz canvas
@@ -118,215 +143,260 @@ export function initSpectrumAnalyzer(canvas, analyserNode, options = {}) {
 
 /**
  * Draws one spectrum analyzer into one canvas. Options (defaults are the
- * original on-page look):
- *   scale, aspect, margin, background, setCssSize, anchor, title,
- *   titleSize, titleSelector — see SCREEN_LOOK above for what each does.
+ * original on-page look): scale, aspect, margin, background, setCssSize,
+ * anchor, blockH, rowGap, info, filterGap, textSize, artRes — see
+ * SCREEN_LOOK above for what each does.
  */
 function startSpectrum(canvas, analyserNode, options = {}) {
-  if (!canvas || !analyserNode) {
-    console.error('initSpectrumAnalyzer: missing canvas or analyserNode', { canvas, analyserNode });
-    return;
-  }
-
   try {
     const cols = FREQUENCIES.length;
-  const width = cols * BLOCK_W + (cols - 1) * GAP;
-  const height = ROWS * BLOCK_H + (ROWS - 1) * GAP;
+    const {
+      scale = 1, aspect = null, margin = 0, background = null, setCssSize = true,
+      anchor = 'center', blockH = BLOCK_H, rowGap = GAP, info = false,
+      filterGap = 4, textSize = 7.2, artRes = 24,
+      crt = false, crtPitch = 1, crtDark = 0.35, crtVignette = 0.45,
+    } = options;
 
-  // Drawn at exact block-grid resolution (no stretching) so every
-  // segment stays a crisp, hard-edged rectangle — see the matching
-  // css/chrome.css rule, which no longer forces this canvas to 100%.
-  const {
-    scale = 1, aspect = null, margin = 0, background = null, setCssSize = true,
-    anchor = 'center', title: showTitle = false, titleSize = 12,
-    titleSelector = '.playlist__track-btn[aria-current="true"] .playlist__track-title',
-  } = options;
+    const width = cols * BLOCK_W + (cols - 1) * GAP;
+    const height = ROWS * blockH + (ROWS - 1) * rowGap;
 
-  // Logical canvas size = grid + margin, grown to the screen's aspect
-  // ratio if one was given. The grid is centered inside it.
-  let logicalW = width + margin * 2;
-  let logicalH = height + margin * 2;
-  if (aspect) {
-    if (logicalW / logicalH < aspect) logicalW = Math.ceil(logicalH * aspect);
-    else logicalH = Math.ceil(logicalW / aspect);
-  }
-  // Snap the offset to whole device pixels so block edges stay crisp.
-  const offX = Math.round(((logicalW - width) / 2) * scale) / scale;
-  const offY = anchor === 'bottom'
-    ? Math.round((logicalH - margin - height) * scale) / scale
-    : Math.round(((logicalH - height) / 2) * scale) / scale;
-
-  canvas.width = Math.round(logicalW * scale);
-  canvas.height = Math.round(logicalH * scale);
-  // Confirms the new file is the one actually loading (check the console).
-  console.info(`spectrum-analyzer: ${setCssSize ? 'page' : 'screen'} canvas ${canvas.width}x${canvas.height}, scale ${scale}, anchor ${anchor}, title ${showTitle}`);
-  if (setCssSize) {
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-  }
-
-  const ctx = canvas.getContext('2d');
-
-  // --- Track title (top of the canvas) ----------------------------------
-  // Follows the playlist's highlighted row. A MutationObserver catches the
-  // aria-current change playlist.js makes on every track change (and the
-  // initial list build), so no wiring into player.js is needed.
-  const titleFont = `700 ${titleSize}px "Ubuntu Mono", "Courier New", monospace`;
-  let titleRaw = '';
-  let titleShown = '';
-  let titleDirty = true;
-
-  function readTitle() {
-    // Before the first 'trackchange', no row is highlighted yet — fall back
-    // to the first track (the one loaded by default).
-    const el = document.querySelector(titleSelector)
-      || document.querySelector('.playlist__track-title');
-    const text = el ? el.textContent.trim().toUpperCase() : '';
-    if (text !== titleRaw) {
-      titleRaw = text;
-      titleDirty = true;
+    // Logical canvas size = grid + margin, grown to the screen's aspect
+    // ratio if one was given. The grid is centered inside it.
+    let logicalW = width + margin * 2;
+    let logicalH = height + margin * 2;
+    if (aspect) {
+      if (logicalW / logicalH < aspect) logicalW = Math.ceil(logicalH * aspect);
+      else logicalH = Math.ceil(logicalW / aspect);
     }
-  }
+    // Snap the offset to whole device pixels so block edges stay crisp.
+    const offX = Math.round(((logicalW - width) / 2) * scale) / scale;
+    const offY = anchor === 'bottom'
+      ? Math.round((logicalH - margin - height) * scale) / scale
+      : Math.round(((logicalH - height) / 2) * scale) / scale;
 
-  // Truncate with an ellipsis if the title is wider than the padded area.
-  function fitTitle() {
-    ctx.font = titleFont;
-    const maxW = logicalW - margin * 2;
-    let text = titleRaw;
-    if (ctx.measureText(text).width > maxW) {
-      while (text.length > 1 && ctx.measureText(`${text}…`).width > maxW) {
-        text = text.slice(0, -1);
-      }
-      text = `${text.trimEnd()}…`;
+    canvas.width = Math.round(logicalW * scale);
+    canvas.height = Math.round(logicalH * scale);
+    if (setCssSize) {
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
     }
-    titleShown = text;
-    titleDirty = false;
-  }
 
-  if (showTitle) {
-    readTitle();
-    new MutationObserver(readTitle).observe(document.body, {
-      subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current'],
-    });
-    document.addEventListener('trackchange', readTitle, true);
-    // Canvas text needs the web font loaded up front; re-fit once it is.
-    if (document.fonts) document.fonts.load(titleFont).then(() => { titleDirty = true; });
-  }
-  const freqData = new Uint8Array(analyserNode.frequencyBinCount);
+    const ctx = canvas.getContext('2d');
 
-  // Map each target frequency to the nearest FFT bin once up front —
-  // the bin width is fixed for the lifetime of this AnalyserNode.
-  const binHz = analyserNode.context.sampleRate / analyserNode.fftSize;
-  const binForBand = FREQUENCIES.map((freq) =>
-    Math.min(analyserNode.frequencyBinCount - 1, Math.round(freq / binHz))
-  );
+    // --- Screen layout (only used when info is on) ------------------------
+    const filterH = height / 2;                          // half the spectrum's height
+    const filterTop = offY - filterGap - filterH;        // sits right above the spectrum
+    const artSize = Math.max(0, filterTop - filterGap - margin); // square left over up top
+    const artX = offX + width - artSize;                 // right-aligned with the grid
+    const artY = margin;
+    const textMaxW = artX - filterGap - offX;
+    const fontPx = textSize;
+    const font = `700 ${fontPx}px "Ubuntu Mono", "Courier New", monospace`;
 
-  // getByteFrequencyData's bytes are a linear remap of this dB
-  // window — read it directly off the node so the math below always
-  // matches whatever main.js has configured. dbRange (using the
-  // node's real, single ceiling) is what's needed to decode a raw
-  // byte back into an actual dB value; bandRange (using each band's
-  // own, progressively lower ceiling) is what's used afterward to
-  // normalize that dB value to 0..1 for display.
-  const minDb = analyserNode.minDecibels;
-  const maxDb = analyserNode.maxDecibels;
-  const dbRange = maxDb - minDb;
-  const bandMaxDb = FREQUENCIES.map((_, i) => maxDb - i * PER_OCTAVE_CEILING_DROP_DB);
-  const bandRange = bandMaxDb.map((bandMax) => bandMax - minDb);
+    // Text is truncated with an ellipsis to fit beside the artwork.
+    function fit(text) {
+      ctx.font = font;
+      if (ctx.measureText(text).width <= textMaxW) return text;
+      let t = text;
+      while (t.length > 1 && ctx.measureText(`${t}…`).width > textMaxW) t = t.slice(0, -1);
+      return `${t.trimEnd()}…`;
+    }
 
-  // Read the two colors once from the CSS custom properties rather
-  // than hardcoding hex here, so a re-theme in base.css is picked up
-  // automatically without touching this file.
-  const rootStyles = getComputedStyle(document.documentElement);
-  const colorLevel = rootStyles.getPropertyValue('--color-teal-dark').trim();
-  const colorPeak = rootStyles.getPropertyValue('--color-teal').trim();
-  const peakRow = new Array(cols).fill(0);   // 0..ROWS, row index of this column's held peak
-  const peakSince = new Array(cols).fill(0); // timestamp the current peak was last raised/stepped
+    // --- Low-res artwork ---------------------------------------------------
+    // The image is shrunk once into a tiny canvas; drawing that tiny canvas
+    // back up with smoothing off gives the chunky pixelated look.
+    const artSmall = document.createElement('canvas');
+    artSmall.width = artRes;
+    artSmall.height = artRes;
+    const artCtx = artSmall.getContext('2d');
+    let artSrc = null;
+    let artReady = false;
 
-  function rowY(rowIndex) {
-    // row 0 is the bottom-most block
-    return height - (rowIndex + 1) * BLOCK_H - rowIndex * GAP;
-  }
+    function loadArt(src) {
+      artSrc = src;
+      artReady = false;
+      if (!src) return;
+      const img = new Image();
+      img.onload = () => {
+        if (artSrc !== src) return; // track changed while loading
+        const side = Math.min(img.naturalWidth, img.naturalHeight); // centre-crop to a square
+        const sx = (img.naturalWidth - side) / 2;
+        const sy = (img.naturalHeight - side) / 2;
+        artCtx.imageSmoothingEnabled = true;
+        artCtx.clearRect(0, 0, artRes, artRes);
+        artCtx.drawImage(img, sx, sy, side, side, 0, 0, artRes, artRes);
+        artReady = true;
+      };
+      img.onerror = () => console.warn(`spectrum: artwork not found: ${src}`);
+      img.src = src;
+    }
 
-  function draw(now) {
-    requestAnimationFrame(draw);
-    try {
-      analyserNode.getByteFrequencyData(freqData);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (background) {
-        ctx.fillStyle = background;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-      // Everything below draws in grid units; this maps them to pixels.
-      ctx.setTransform(scale, 0, 0, scale, offX * scale, offY * scale);
+    const freqData = new Uint8Array(analyserNode.frequencyBinCount);
 
-      // Visible "unlit LED" background for every block, drawn first —
-      // otherwise the whole canvas reads as simply blank whenever the
-      // signal is quiet (or before the AudioContext has resumed), which
-      // looks indistinguishable from broken. Real hardware meters keep
-      // their off segments clearly visible for the same reason — this
-      // needs real contrast against the stage photo behind it, not
-      // just a faint tint.
-      ctx.globalAlpha = 0.45;
-      ctx.fillStyle = colorLevel;
-      for (let col = 0; col < cols; col++) {
-        const x = col * (BLOCK_W + GAP);
-        for (let row = 0; row < ROWS; row++) {
-          ctx.fillRect(x, rowY(row), BLOCK_W, BLOCK_H);
-        }
-      }
+    // Map each target frequency to the nearest FFT bin once up front —
+    // the bin width is fixed for the lifetime of this AnalyserNode.
+    const binHz = analyserNode.context.sampleRate / analyserNode.fftSize;
+    const binForBand = FREQUENCIES.map((freq) =>
+      Math.min(analyserNode.frequencyBinCount - 1, Math.round(freq / binHz))
+    );
+
+    // getByteFrequencyData's bytes are a linear remap of this dB window.
+    const minDb = analyserNode.minDecibels;
+    const maxDb = analyserNode.maxDecibels;
+    const dbRange = maxDb - minDb;
+    const bandMaxDb = FREQUENCIES.map((_, i) => maxDb - i * PER_OCTAVE_CEILING_DROP_DB);
+    const bandRange = bandMaxDb.map((bandMax) => bandMax - minDb);
+
+    // Colors come from the CSS custom properties so a re-theme in
+    // base.css is picked up automatically.
+    const rootStyles = getComputedStyle(document.documentElement);
+    const colorLevel = rootStyles.getPropertyValue('--color-teal-dark').trim();
+    const colorPeak = rootStyles.getPropertyValue('--color-teal').trim();
+    const peakRow = new Array(cols).fill(0);   // 0..ROWS, row index of this column's held peak
+    const peakSince = new Array(cols).fill(0); // timestamp the current peak was last raised/stepped
+
+    function rowY(rowIndex) {
+      // row 0 is the bottom-most block
+      return height - (rowIndex + 1) * blockH - rowIndex * rowGap;
+    }
+
+    function drawInfo() {
+      const t = currentTrack;
+      if (!t) return;
+      if (t.art !== artSrc) loadArt(t.art);
+
+      // Text block, top left, 3 lines: number / title / album.
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.font = font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      const lineH = fontPx * 1.3;
+      const y0 = margin + fontPx * 0.75;
+      const num = String(currentIndex + 1).padStart(2, '0');
+      const of = trackTotal ? ` / ${String(trackTotal).padStart(2, '0')}` : '';
+      ctx.fillStyle = colorPeak;
+      ctx.fillText(fit(`${num}${of}`), offX, y0);
+      ctx.fillText(fit(String(t.title || '').toUpperCase()), offX, y0 + lineH);
+      ctx.globalAlpha = 0.65;
+      ctx.fillText(fit(String(t.album || '').toUpperCase()), offX, y0 + lineH * 2);
       ctx.globalAlpha = 1;
 
-      for (let col = 0; col < cols; col++) {
-        const byteValue = freqData[binForBand[col]]; // 0..255
-        const db = minDb + (byteValue / 255) * dbRange;
-        const raw = Math.min(1, Math.max(0, (db - minDb) / bandRange[col]));
-        const amplitude = responseCurve(raw);
-        const level = Math.min(ROWS, Math.round(amplitude * ROWS));
-
-        // Peak-hold: jump up instantly with the level, then sit for
-        // PEAK_HOLD_MS before dropping one row at a time — never below
-        // the current live level.
-        if (level >= peakRow[col]) {
-          peakRow[col] = level;
-          peakSince[col] = now;
-        } else if (now - peakSince[col] > PEAK_HOLD_MS) {
-          peakRow[col] = Math.max(level, peakRow[col] - 1);
-          peakSince[col] = now - PEAK_HOLD_MS + PEAK_FALL_STEP_MS;
-        }
-
-        const x = col * (BLOCK_W + GAP);
-
-        ctx.fillStyle = colorLevel;
-        for (let row = 0; row < level; row++) {
-          ctx.fillRect(x, rowY(row), BLOCK_W, BLOCK_H);
-        }
-
-        if (peakRow[col] > 0) {
-          ctx.fillStyle = colorPeak;
-          ctx.fillRect(x, rowY(peakRow[col] - 1), BLOCK_W, BLOCK_H);
-        }
+      // Artwork: unsmoothed upscale of the tiny canvas. If the image is
+      // missing, draw an empty outlined square so the layout still reads.
+      if (artSize <= 0) return;
+      if (artReady) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(artSmall, artX, artY, artSize, artSize);
+      } else {
+        ctx.strokeStyle = colorLevel;
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(artX + 0.25, artY + 0.25, artSize - 0.5, artSize - 0.5);
       }
-
-      if (showTitle && titleRaw) {
-        if (titleDirty) fitTitle();
-        // Title is positioned in whole-canvas units, not grid units.
-        ctx.setTransform(scale, 0, 0, scale, 0, 0);
-        ctx.font = titleFont;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillStyle = colorPeak;
-        ctx.fillText(titleShown, margin, margin + titleSize * 0.75);
-      }
-    } catch (err) {
-      // Surface this instead of silently dying every frame — a
-      // canvas/audio-graph error here shouldn't be invisible.
-      console.error('spectrum-analyzer draw error:', err);
     }
-  }
 
-  requestAnimationFrame(draw);
+    // --- CRT overlay -------------------------------------------------------
+    // Built once into its own canvas, then stamped over every frame:
+    // dark horizontal scanlines plus a soft vignette toward the corners.
+    let crtOverlay = null;
+    if (crt) {
+      crtOverlay = document.createElement('canvas');
+      crtOverlay.width = canvas.width;
+      crtOverlay.height = canvas.height;
+      const o = crtOverlay.getContext('2d');
+      const pitchPx = Math.max(2, Math.round(crtPitch * scale));
+      const thickPx = Math.max(1, Math.round(pitchPx * 0.45));
+      o.fillStyle = `rgba(0,0,0,${crtDark})`;
+      for (let y = 0; y < crtOverlay.height; y += pitchPx) {
+        o.fillRect(0, y, crtOverlay.width, thickPx);
+      }
+      if (crtVignette > 0) {
+        const cx = crtOverlay.width / 2;
+        const cy = crtOverlay.height / 2;
+        const g = o.createRadialGradient(cx, cy, Math.min(cx, cy) * 0.6, cx, cy, Math.hypot(cx, cy));
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, `rgba(0,0,0,${crtVignette})`);
+        o.fillStyle = g;
+        o.fillRect(0, 0, crtOverlay.width, crtOverlay.height);
+      }
+    }
+
+    function draw(now) {
+      requestAnimationFrame(draw);
+      try {
+        analyserNode.getByteFrequencyData(freqData);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (background) {
+          ctx.fillStyle = background;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // Filter curve: always shown on the screen, whether or not the
+        // FILTER panel is open.
+        if (info) {
+          ctx.setTransform(scale, 0, 0, scale, 0, 0);
+          drawFilterResponse(ctx, offX, filterTop, width, filterH, {
+            grid: 0.4, curve: 0.9, marker: 2.5, dash: [1, 1.5],
+          });
+        }
+
+        // Everything below draws in grid units; this maps them to pixels.
+        ctx.setTransform(scale, 0, 0, scale, offX * scale, offY * scale);
+
+        // Visible "unlit LED" background for every block, drawn first.
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = colorLevel;
+        for (let col = 0; col < cols; col++) {
+          const x = col * (BLOCK_W + GAP);
+          for (let row = 0; row < ROWS; row++) {
+            ctx.fillRect(x, rowY(row), BLOCK_W, blockH);
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        for (let col = 0; col < cols; col++) {
+          const byteValue = freqData[binForBand[col]]; // 0..255
+          const db = minDb + (byteValue / 255) * dbRange;
+          const raw = Math.min(1, Math.max(0, (db - minDb) / bandRange[col]));
+          const amplitude = responseCurve(raw);
+          const level = Math.min(ROWS, Math.round(amplitude * ROWS));
+
+          // Peak-hold: jump up instantly, sit for PEAK_HOLD_MS, then
+          // drop one row at a time — never below the live level.
+          if (level >= peakRow[col]) {
+            peakRow[col] = level;
+            peakSince[col] = now;
+          } else if (now - peakSince[col] > PEAK_HOLD_MS) {
+            peakRow[col] = Math.max(level, peakRow[col] - 1);
+            peakSince[col] = now - PEAK_HOLD_MS + PEAK_FALL_STEP_MS;
+          }
+
+          const x = col * (BLOCK_W + GAP);
+
+          ctx.fillStyle = colorLevel;
+          for (let row = 0; row < level; row++) {
+            ctx.fillRect(x, rowY(row), BLOCK_W, blockH);
+          }
+
+          if (peakRow[col] > 0) {
+            ctx.fillStyle = colorPeak;
+            ctx.fillRect(x, rowY(peakRow[col] - 1), BLOCK_W, blockH);
+          }
+        }
+
+        if (info) drawInfo();
+
+        if (crtOverlay) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(crtOverlay, 0, 0);
+        }
+      } catch (err) {
+        // Surface this instead of silently dying every frame.
+        console.error('spectrum-analyzer draw error:', err);
+      }
+    }
+
+    requestAnimationFrame(draw);
   } catch (err) {
     console.error('initSpectrumAnalyzer setup error:', err);
   }
@@ -335,8 +405,10 @@ function startSpectrum(canvas, analyserNode, options = {}) {
 
 /* ############################################################################
    PART 2 OF 2 — FILTER VISUALIZER
-   Draws #filter-viz; shows whenever #panel-filter is open. Reads the knob values
-   dj-filter writes (aria-valuenow) and uses its model, so audio and visual match.
+   drawFilterResponse() is the one curve renderer, used by BOTH the on-page
+   #filter-viz canvas (shown while #panel-filter is open) and the 3D screen
+   (always shown). It reads the knob values dj-filter writes (aria-valuenow)
+   and uses audio.js's model, so audio and visual match.
    ############################################################################ */
 
 const SCALE = 1.5;            // same 1.5x as the spectrum meter (layout.css .eq-meter)
@@ -344,6 +416,85 @@ const HEIGHT = 0.5;           // half the spectrum meter's height (width still m
 const FALLBACK = { w: 168, h: 90 };
 const F_MIN = 20, F_MAX = 20000;
 const DB_MIN = -36, DB_MAX = 27;
+
+// Knob positions (0..1, written to aria-valuenow by dj-filter.js) -> filter state.
+function readFilterState() {
+  const num = (name, fallback) => {
+    const el = document.querySelector(`#panel-filter [data-knob="${name}"]`);
+    const x = el ? parseFloat(el.getAttribute('aria-valuenow')) : NaN;
+    return Number.isFinite(x) ? x : fallback;
+  };
+  return getFilterState(num('amount', 0), num('freq', 0.5), num('q', 0.3));
+}
+
+/**
+ * Draws the filter's frequency-response curve into the box (x, y, W, H) of
+ * whatever units ctx is currently set up in.
+ * look = { grid, curve, marker, dash } — line widths, cutoff-square size
+ * and the dash pattern for the grid lines.
+ */
+function drawFilterResponse(ctx, x0, y0, W, H, look) {
+  const styles = getComputedStyle(document.documentElement);
+  const teal = styles.getPropertyValue('--color-teal').trim() || '#73CBC5';
+  const dark = styles.getPropertyValue('--color-teal-dark').trim() || '#2C434D';
+  const p = readFilterState();
+
+  const xOf = (f) => (Math.log(f / F_MIN) / Math.log(F_MAX / F_MIN)) * W;
+  const yOf = (db) => {
+    const c = Math.max(DB_MIN, Math.min(DB_MAX, db));
+    return H - ((c - DB_MIN) / (DB_MAX - DB_MIN)) * H;
+  };
+
+  ctx.save();
+  ctx.translate(x0, y0);
+
+  // Grid: decade lines (100, 1k, 10k) + 0 dB line
+  ctx.lineWidth = look.grid;
+  ctx.strokeStyle = dark;
+  ctx.setLineDash(look.dash);
+  [100, 1000, 10000].forEach((f) => {
+    const gx = xOf(f);
+    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+  });
+  const gy = yOf(0);
+  ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Response curve (log-spaced frequency, ~one sample per pixel)
+  const steps = Math.max(64, Math.round(W));
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const px = (i / steps) * W;
+    const f = F_MIN * Math.pow(F_MAX / F_MIN, i / steps);
+    const db = 20 * Math.log10(Math.max(filterMagnitude(f, p), 1e-6));
+    pts.push([px, yOf(db)]);
+  }
+
+  ctx.beginPath();
+  pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = teal;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.beginPath();
+  pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+  ctx.lineWidth = look.curve;
+  ctx.strokeStyle = teal;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Cutoff marker (square on the spike)
+  if (p.amount > 0.001) {
+    const db = 20 * Math.log10(Math.max(filterMagnitude(p.fc, p), 1e-6));
+    const m = look.marker;
+    ctx.fillStyle = teal;
+    ctx.fillRect(xOf(p.fc) - m / 2, yOf(db) - m / 2, m, m);
+  }
+
+  ctx.restore();
+}
 
 /** Call once from app.js init(); no-ops if the filter panel markup is missing. */
 export function initFilterVisualizer() {
@@ -353,18 +504,7 @@ export function initFilterVisualizer() {
   if (!panel || !wrap || !canvas) return;
 
   const ctx = canvas.getContext('2d');
-  const knob = (name) => panel.querySelector(`[data-knob="${name}"]`);
   let queued = false;
-
-  // Knob positions (0..1, written to aria-valuenow by dj-filter.js) -> filter state.
-  function readState() {
-    const num = (name, fallback) => {
-      const el = knob(name);
-      const x = el ? parseFloat(el.getAttribute('aria-valuenow')) : NaN;
-      return Number.isFinite(x) ? x : fallback;
-    };
-    return getFilterState(num('amount', 0), num('freq', 0.5), num('q', 0.3));
-  }
 
   // Match the spectrum meter's size so both visualizers are the same size.
   function measure() {
@@ -373,12 +513,6 @@ export function initFilterVisualizer() {
     const h = (ref && ref.offsetHeight) || FALLBACK.h;
     return { w: Math.round(w * SCALE), h: Math.round(h * SCALE * HEIGHT) };
   }
-
-  const xOf = (f, W) => (Math.log(f / F_MIN) / Math.log(F_MAX / F_MIN)) * W;
-  const yOf = (db, H) => {
-    const c = Math.max(DB_MIN, Math.min(DB_MAX, db));
-    return H - ((c - DB_MIN) / (DB_MAX - DB_MIN)) * H;
-  };
 
   function draw() {
     queued = false;
@@ -390,61 +524,7 @@ export function initFilterVisualizer() {
     canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-
-    const teal = getComputedStyle(document.documentElement)
-      .getPropertyValue('--color-teal').trim() || '#73CBC5';
-    const dark = getComputedStyle(document.documentElement)
-      .getPropertyValue('--color-teal-dark').trim() || '#2C434D';
-    const p = readState();
-
-    // Grid: decade lines (100, 1k, 10k) + 0 dB line
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = dark;
-    ctx.setLineDash([2, 3]);
-    [100, 1000, 10000].forEach((f) => {
-      const x = Math.round(xOf(f, W)) + 0.5;
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-    });
-    const y0 = Math.round(yOf(0, H)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(W, y0); ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Curves (log-spaced frequency, one sample per pixel)
-    const curve = (params) => {
-      const out = [];
-      for (let x = 0; x <= W; x++) {
-        const f = F_MIN * Math.pow(F_MAX / F_MIN, x / W);
-        const db = 20 * Math.log10(Math.max(filterMagnitude(f, params), 1e-6));
-        out.push([x, yOf(db, H)]);
-      }
-      return out;
-    };
-
-    // Response curve
-    const pts = curve(p);
-
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
-    ctx.globalAlpha = 0.18;
-    ctx.fillStyle = teal;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = teal;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-
-    // Cutoff marker (square on the spike)
-    if (p.amount > 0.001) {
-      const fc = p.fc;
-      const db = 20 * Math.log10(Math.max(filterMagnitude(fc, p), 1e-6));
-      ctx.fillStyle = teal;
-      ctx.fillRect(Math.round(xOf(fc, W)) - 3, Math.round(yOf(db, H)) - 3, 6, 6);
-    }
+    drawFilterResponse(ctx, 0, 0, W, H, { grid: 1, curve: 2, marker: 6, dash: [2, 3] });
   }
 
   function schedule() {

@@ -683,3 +683,64 @@
     width: 140pt;
   }
 }
+
+/* Hotkey letter on each feature toggle (L / E / V / F, see app.js
+   PANEL_SHORTCUTS) — underlined so it reads as the shortcut. */
+.player__feature-toggle {
+  gap: 0; /* .btn is inline-flex with a gap, which split the <u> from the rest of the word */
+}
+
+.player__feature-toggle u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+}
+
+/* Download button, to the right of each playlist row. The row reserves a
+   28px strip on its right (the same height as a row) and the button sits
+   absolutely inside it, so nothing shifts: the list stays anchored at the
+   same left/top and the rows keep their old width. Shown on row hover or
+   keyboard focus. */
+.playlist__item {
+  position: relative;
+  padding-right: 28px;
+}
+
+.playlist__download {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--border-width) solid var(--color-teal);
+  color: var(--color-teal);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast),
+              background-color var(--transition-fast),
+              color var(--transition-fast);
+}
+
+.playlist__item:hover .playlist__download,
+.playlist__item:focus-within .playlist__download {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.playlist__download:hover {
+  background-color: var(--color-teal);
+  color: var(--color-slate);
+}
+
+.playlist__download svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25; /* thin line arrow */
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}

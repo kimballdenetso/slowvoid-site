@@ -19,11 +19,11 @@
 import { initEQ, initFilter, initPannerVolume } from './audio.js';
 import { initSpectrumAnalyzer, initFilterVisualizer } from './visuals.js';
 
-// Comments are switched off for now, so load them separately: a missing or
+/* // Comments are switched off for now, so load them separately: a missing or
 // broken comments.js can never stop the player from starting.
-import('./comments.js').catch((err) =>
-  console.error('app.js: comments.js could not load (safe to ignore while comments are off):', err)
-);
+// import('./comments.js').catch((err) =>
+//   console.error('app.js: comments.js could not load (safe to ignore while comments are off):', err)
+// ); tester */
 
 
 /* ############################################################################
@@ -66,14 +66,14 @@ import('./comments.js').catch((err) =>
    Add/reorder tracks here. Audio files live in /assets/audio/.
    -------------------------------------------------------------------------- */
 const TRACKS = [
-  { id: '01', title: 'Roche Limit', artist: 'Bodies of Celest', src: 'assets/audio/Celest_01.mp3' },
-  { id: '02', title: 'Decent to SR388', artist: 'Bodies of Celest', src: 'assets/audio/Celest_02.mp3' },
-  { id: '03', title: 'The Aphelion Score', artist: 'Bodies of Celest', src: 'assets/audio/Celest_03.mp3' },
-  { id: '04', title: 'Threshold Shores', artist: 'Bodies of Celest', src: 'assets/audio/Celest_04.mp3' },
-  { id: '05', title: 'Solar Gravity', artist: 'Bodies of Celest', src: 'assets/audio/Celest_05.mp3' },
-  { id: '06', title: 'object that is me', artist: '[Single]', src: 'assets/audio/OTIM.mp3' },
-  { id: '07', title: 'Unreleased', artist: '[Single]', src: 'assets/audio/OTIM.mp3' },
-];
+  { id: '01', title: 'Phantasm', artist: 'slowvoid', album: '[single]', art: 'assets/images/phantasm.png', src: 'assets/audio/phantasm.mp3' },
+  { id: '02', title: 'object that is me', artist: 'slowvoid', album: '[single]', art: 'assets/images/otim.png', src: 'assets/audio/OTIM.mp3' },
+  { id: '03', title: 'Roche Limit', artist: 'slowvoid', album: 'Bodies of Celest', art: 'assets/images/celest.png', src: 'assets/audio/Celest_01.mp3' },
+  { id: '04', title: 'Decent to SR388', artist: 'slowvoid', album: 'Bodies of Celest', art: 'assets/images/celest.png', src: 'assets/audio/Celest_02.mp3' },
+  { id: '05', title: 'The Aphelion Score', artist: 'slowvoid', album: 'Bodies of Celest', art: 'assets/images/celest.png', src: 'assets/audio/Celest_03.mp3' },
+  { id: '06', title: 'Threshold Shores', artist: 'Bslowvoid', album: 'Bodies of Celest', art: 'assets/images/celest.png', src: 'assets/audio/Celest_04.mp3' },
+  { id: '07', title: 'Solar Gravity', artist: 'slowvoid', album: 'Bodies of Celest', art: 'assets/images/celest.png', src: 'assets/audio/Celest_05.mp3' },
+  ];
 
 let audioContext;
 let currentTrackIndex = 0;
@@ -146,7 +146,7 @@ function loadTrack(index, { autoplay = false } = {}) {
   setTextIfPresent('.player__artist', track.artist);
 
   document.dispatchEvent(
-    new CustomEvent('trackchange', { detail: { trackId: track.id, index } })
+    new CustomEvent('trackchange', { detail: { trackId: track.id, index, track, total: TRACKS.length } })
   );
 
   if (autoplay || wasPlaying) {
@@ -480,6 +480,15 @@ function initPlaylist({ tracks, setCurrentIndex }) {
     info.append(title, artist);
     button.append(number, info);
     item.appendChild(button);
+
+const dl = document.createElement('a');
+dl.className = 'playlist__download';
+dl.href = track.src;
+dl.download = `${track.title}.${track.src.split('.').pop()}`;
+dl.setAttribute('aria-label', `Download ${track.title}`);
+dl.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13M6 11l6 6 6-6M5 21h14"/></svg>';
+item.appendChild(dl);
+
     listEl.appendChild(item);
 
     button.addEventListener('click', () => {
