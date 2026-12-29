@@ -16,7 +16,7 @@
    when this file loads, before init() builds the audio graph.
    ========================================================================== */
 
-import { initEQ, initFilter, initPannerVolume } from './audio.js';
+import { initEQ, initFilter } from './audio.js';
 import { initSpectrumAnalyzer, initFilterVisualizer } from './visuals.js';
 
 /* // Comments are switched off for now, so load them separately: a missing or
@@ -105,18 +105,14 @@ function buildAudioGraph() {
 
   const eq = initEQ(audioContext);
   const filter = initFilter(audioContext);
-  const levels = initPannerVolume(audioContext);
 
   sourceNode.connect(eq.inputNode);
   eq.outputNode.connect(filter.inputNode);
-  filter.outputNode.connect(levels.inputNode);
-  levels.outputNode.connect(analyserNode);
-  levels.outputNode.connect(spectrumAnalyserNode); // parallel tap — doesn't need its own
-                                                     // connection onward to produce sound,
-                                                     // analyserNode already routes to destination
+  filter.outputNode.connect(analyserNode);
+  filter.outputNode.connect(spectrumAnalyserNode); // parallel tap
   analyserNode.connect(audioContext.destination);
 
-  return { analyserNode, spectrumAnalyserNode, eq, filter, levels };
+  return { analyserNode, spectrumAnalyserNode, eq, filter };
 }
 
 /**
