@@ -76,9 +76,290 @@ const PARALLAX_EASE = 0.06;        // lower = smoother/laggier follow
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Smooth 2D value noise, returns 0-1.
+function noise2(x, y) {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const hash = (a, b) => {
+    const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const ease = (f) => f * f * (3 - 2 * f);
+  const fx = ease(x - xi);
+  const fy = ease(y - yi);
+  const top = hash(xi, yi) + (hash(xi + 1, yi) - hash(xi, yi)) * fx;
+  const bottom = hash(xi, yi + 1) + (hash(xi + 1, yi + 1) - hash(xi, yi + 1)) * fx;
+  return top + (bottom - top) * fy;
+}
+
+// Winamp-style presets for keys 2-9. f = spectrum, w = waveform (both 0-255).
+function createWinampPresets(ctx) {
+  const peaks = [];
+  const stars = Array.from({ length: 160 }, () => [Math.random() - 0.5, Math.random() - 0.5, Math.random()]);
+  const fade = (W, H, a) => { ctx.fillStyle = `rgba(0,0,0,${a})`; ctx.fillRect(0, 0, W, H); };
+  const bin = (f, x, W) => f[Math.floor((x / W) ** 2 * 500)] / 255; // more room for bass
+  const bass = (f) => (f[1] + f[2] + f[3] + f[4]) / 1020;
+  const dot = (color, x, y, w = 1, h = 1) => { ctx.fillStyle = color; ctx.fillRect(x | 0, y | 0, w, h); };
+
+  function scope(W, H, w, color, lines) {
+    let last = H / 2;
+    for (let x = 0; x < W; x++) {
+      const y = (w[Math.floor((x / W) * 1024)] / 255) * H;
+      dot(color, x, lines ? Math.min(y, last) : y, 1, lines ? Math.abs(y - last) + 1 : 1);
+      last = y;
+    }
+  }
+
+  function field(W, H, color) {
+    const image = ctx.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        image.data.set([...color(x, y), 255], (y * W + x) * 4);
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  return {
+    // 2: spectrum bars with falling peaks
+    2(W, H, f) {
+      fade(W, H, 1);
+      for (let i = 0, x = 0; x < W; i++, x += 4) {
+        const h = bin(f, x, W) * H * 0.8;
+        for (let y = 0; y < h; y += 2) dot(`hsl(${120 - (y / H) * 150},100%,40%)`, x, H - y - 1, 3, 1);
+        peaks[i] = Math.max(h, (peaks[i] || 0) - 0.7);
+        dot('#aaa', x, H - peaks[i] - 2, 3, 1);
+      }
+    },
+    // 3: green oscilloscope
+    3(W, H, f, w) { fade(W, H, 1); scope(W, H, w, '#3f6', true); },
+    // 4: dot scope with trails
+    4(W, H, f, w) { fade(W, H, 0.15); scope(W, H, w, '#6cf', false); },
+    // 5: fire
+    5(W, H, f) {
+      ctx.drawImage(ctx.canvas, 0, -1);
+      fade(W, H, 0.09);
+      for (let x = 0; x < W; x++) {
+        const v = bin(f, x, W) * (0.5 + Math.random() * 0.5);
+        dot(`rgb(${v * 255},${v * v * 150},0)`, x, H - 2, 1, 2);
+      }
+    },
+    // 6: scrolling spectrogram
+    6(W, H, f) {
+      ctx.drawImage(ctx.canvas, -1, 0);
+      for (let y = 0; y < H; y++) {
+        const v = bin(f, H - y, H);
+        dot(`hsl(${260 - v * 220},90%,${v * 55}%)`, W - 1, y);
+      }
+    },
+    // 7: starfield, speeds up with the bass
+    7(W, H, f) {
+      fade(W, H, 0.4);
+      for (const s of stars) {
+        s[2] -= 0.004 + bass(f) ** 3 * 0.04;
+        if (s[2] <= 0.05) s[2] = 1;
+        dot(`hsl(210,40%,${90 - s[2] * 70}%)`, W / 2 + (s[0] / s[2]) * W * 0.5, H / 2 + (s[1] / s[2]) * H * 0.5);
+      }
+    },
+    // 8: tunnel
+    8(W, H, f, w, t) {
+      const b = bass(f);
+      field(W, H, (x, y) => {
+        const dx = x - W / 2;
+        const dy = y - H / 2;
+        const r = Math.hypot(dx, dy) + 1;
+        const v = Math.max(0, Math.sin(220 / r + t * 3) * Math.sin(Math.atan2(dy, dx) * 6 + t)) * Math.min(1, r / 40) * (0.3 + b);
+        return [v * 110, v * 40, v * 220];
+      });
+    },
+    // 9: plasma
+    9(W, H, f, w, t) {
+      const b = bass(f);
+      field(W, H, (x, y) => {
+        const v = Math.sin(x / 11 + t) + Math.sin(y / 8 - t) + Math.sin((x + y) / 14 + t * 0.7);
+        const k = Math.max(0, Math.sin(v * 2 + b * 3)) * (0.25 + b * 0.75);
+        return [k * 200 * Math.max(0, Math.sin(v)), k * 80, k * 180 * Math.max(0, Math.cos(v))];
+      });
+    },
+  };
+}
+
+// Pixel thermo gradient: pixel blocks -> 50% black -> 1px blur -> film grain.
+function initThermoBackground(container) {
+  const STOPS = ['#000000', '#000000', '#000000', '#000000', '#000000', '#000000', '#000000', '#000000', '#2C434D', '#000000', '#930200', '#C5242A'];
+  const BLOCK = 20;
+  const ZOOM_TIME = 7000; // ms to double in size; lower is faster // pixel block size on screen
+
+  // Color ramp as a lookup table.
+  const ramp = document.createElement('canvas').getContext('2d');
+  ramp.canvas.width = 256;
+  ramp.canvas.height = 1;
+  const gradient = ramp.createLinearGradient(0, 0, 256, 0);
+  STOPS.forEach((color, i) => gradient.addColorStop(i / (STOPS.length - 1), color));
+  ramp.fillStyle = gradient;
+  ramp.fillRect(0, 0, 256, 1);
+  const lut = ramp.getImageData(0, 0, 256, 1).data;
+
+  // One small noise tile, repeated as grain.
+  const noise = document.createElement('canvas').getContext('2d');
+  noise.canvas.width = noise.canvas.height = 128;
+  const grainData = noise.createImageData(128, 128);
+  for (let i = 0; i < grainData.data.length; i += 4) {
+    grainData.data.fill(Math.random() * 255, i, i + 3);
+    grainData.data[i + 3] = 90; // grain strength, 0-255
+  }
+  noise.putImageData(grainData, 0, 0);
+
+  const layer = document.createElement('div');
+  const canvas = document.createElement('canvas');
+  const grain = document.createElement('div');
+  const vignette = document.createElement('div');
+  vignette.style.cssText = 'position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 25%,rgba(0,0,0,0.6) 65%,#000 100%)';
+  layer.setAttribute('aria-hidden', 'true');
+  layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none';
+  canvas.style.cssText = 'position:absolute;top:-2px;left:-2px;width:calc(100% + 4px);height:calc(100% + 4px);image-rendering:pixelated;filter:blur(1px)';
+  grain.style.cssText = `position:absolute;inset:0;mix-blend-mode:overlay;background-image:url(${noise.canvas.toDataURL()})`;
+  layer.style.background = '#000';
+  layer.append(canvas, vignette, grain);
+  if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+  container.style.isolation = 'isolate';
+  container.prepend(layer);
+
+  const ctx = canvas.getContext('2d');
+  let image;
+  let phases = []; // one random offset per block
+
+  // Loudness and tempo from the player.
+  const samples = new Uint8Array(2048);
+  const beats = [];
+  let level = 0; // smoothed volume, 0-1
+  let bpm = 120;
+  let average = 0;
+  let lastBeat = 0;
+  let beatClock = 0;
+  let drift = 0;
+  let lastTime = performance.now();
+
+  function listen(time) {
+    const audio = window.slowvoidAudio?.();
+    let loud = 0;
+    if (audio?.playing && audio.analyser) {
+      audio.analyser.getByteTimeDomainData(samples);
+      let sum = 0;
+      for (const s of samples) sum += ((s - 128) / 128) ** 2;
+      loud = Math.min(1, Math.sqrt(sum / samples.length) * 3);
+
+      // Tempo estimate from the gaps between loudness peaks.
+      if (loud > average * 1.15 && time - lastBeat > 300) {
+        const gap = time - lastBeat;
+        if (gap < 1000) beats.push(gap);
+        if (beats.length > 12) beats.shift();
+        lastBeat = time;
+        if (beats.length > 4) {
+          const middle = [...beats].sort((a, b) => a - b)[beats.length >> 1];
+          bpm = 60000 / middle;
+          if (bpm < 80) bpm *= 2;
+        }
+      }
+      average += (loud - average) * 0.1;
+    }
+    level += (loud - level) * 0.25;
+    return audio?.bpm || bpm;
+  }
+
+  function drawThermo(time) {
+    const tempo = listen(time);
+    const step = Math.min(200, time - lastTime);
+    lastTime = time;
+    beatClock += (step * tempo) / 60000;
+    drift += step * 0.00012 * (1 + level * 3);
+    const pulse = level * (1 - (beatClock % 1)) ** 2; // hits on each beat, then fades
+    const { width, height } = canvas;
+    const t = drift;
+    const travel = time / ZOOM_TIME;
+    const zoom = travel % 1;
+    const cycle = Math.floor(travel);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const u = x / width;
+        const v = y / height;
+        // Endless zoom: each noise layer grows, fades out and is replaced.
+        const px = (x - width / 2) * BLOCK / 260;
+        const py = (y - height / 2) * BLOCK / 260;
+        const warp = noise2(px * 0.8 - t, py * 0.8 + t);
+        let n = 0;
+        for (let i = 0; i < 4; i++) {
+          const depth = i - zoom;
+          const scale = 2 ** depth;
+          const seed = ((cycle + i) % 64) * 17.3;
+          const weight = Math.sin((Math.PI * (depth + 1)) / 4) ** 2 / 2;
+          n += noise2(px * scale + warp * 0.6 + seed, py * scale + seed) * weight;
+        }
+        const heat = (n - 0.5) * 2.6 + 0.5; // more contrast
+        const c = Math.round(Math.min(1, Math.max(0, heat)) * 255) * 4;
+        const p = (y * width + x) * 4;
+        const flicker = 1 + Math.sin(beatClock * Math.PI + phases[y * width + x]) * (0.08 + level * 0.12) + pulse * 0.35;
+        image.data[p] = lut[c] * flicker;
+        image.data[p + 1] = lut[c + 1] * flicker;
+        image.data[p + 2] = lut[c + 2] * flicker;
+        image.data[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+    ctx.fillStyle = `rgba(0,0,0,${0.68 - level * 0.18})`;
+    ctx.fillRect(0, 0, width, height);
+    canvas.style.filter = `blur(1px) saturate(${0.7 + level * 0.5 + pulse * 0.3})`;
+  }
+
+  // Presets: 1 = thermo pixels, 2-9 = Winamp styles, 0 = off.
+  const presets = createWinampPresets(ctx);
+  const spectrum = new Uint8Array(1024);
+  const wave = new Uint8Array(2048);
+  let preset = 1;
+
+  function draw(time) {
+    if (preset === 0) return;
+    if (preset === 1) return drawThermo(time);
+    const audio = window.slowvoidAudio?.();
+    spectrum.fill(0);
+    wave.fill(128);
+    if (audio?.playing && audio.analyser) {
+      audio.analyser.getByteFrequencyData(spectrum);
+      audio.analyser.getByteTimeDomainData(wave);
+    }
+    presets[preset](canvas.width, canvas.height, spectrum, wave, time / 1000);
+  }
+
+  function setUp() {
+    const block = preset === 1 ? BLOCK : 5;
+    canvas.width = Math.max(1, Math.ceil(container.clientWidth / block));
+    canvas.height = Math.max(1, Math.ceil(container.clientHeight / block));
+    image = ctx.createImageData(canvas.width, canvas.height);
+    phases = Array.from({ length: canvas.width * canvas.height }, () => Math.random() * Math.PI * 2);
+    canvas.style.filter = 'none';
+    canvas.style.opacity = preset === 1 ? '1' : '0.6';
+    layer.style.display = preset ? '' : 'none';
+    draw(performance.now());
+  }
+
+  new ResizeObserver(setUp).observe(container);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || !/^[0-9]$/.test(event.key)) return;
+    if (event.target.closest('textarea, select, [contenteditable="true"], input:not([type="range"])')) return;
+    preset = Number(event.key);
+    setUp();
+  });
+
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    setInterval(() => { if (image && !document.hidden) draw(performance.now()); }, 40);
+  }
+}
+
 function initVisualizer3D() {
   const container = document.querySelector('.visualizer3d');
   if (!container) return;
+  initThermoBackground(container);
 
   const canvas = container.querySelector('.visualizer3d__canvas');
   container.classList.add('is-loading');
@@ -289,8 +570,11 @@ function initVisualizer3D() {
   let targetRotationY = 0;
   let currentRotationX = 0;
   let currentRotationY = 0;
+  let drag = null; // the knob or fader being dragged
+  const knobDefaults = {}; // starting knob values, used by double-click reset
 
   container.addEventListener('pointermove', (event) => {
+    if (drag) return; // hold the model still while dragging
     const rect = container.getBoundingClientRect();
     const offsetX = (event.clientX - rect.left) / rect.width - 0.5; // -0.5..0.5
     const offsetY = (event.clientY - rect.top) / rect.height - 0.5;
@@ -299,6 +583,7 @@ function initVisualizer3D() {
   });
 
   container.addEventListener('pointerleave', () => {
+    if (drag) return;
     targetRotationX = 0;
     targetRotationY = 0;
   });
@@ -311,6 +596,133 @@ function initVisualizer3D() {
   document.addEventListener('eqdeactivated', () => {
     if (revealMesh) revealMesh.visible = false;
   });
+
+  // --- Drag knobs and faders with the cursor -------------------------------
+  // Drives the page's own controls, so audio and model stay in sync.
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const PIXELS_PER_KNOB_STEP = 4;
+
+  function pickControl(event) {
+    if (!modelRoot) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const controls = [
+      ...knobs.map((mesh, i) => mesh && { type: 'knob', mesh, i }).filter(Boolean),
+      ...faders.map((f) => ({ type: 'fader', mesh: f.mesh, f })),
+    ];
+    const hit = raycaster.intersectObjects(controls.map((c) => c.mesh), true)[0];
+    if (!hit) return null;
+    return controls.find((c) => {
+      let node = hit.object;
+      while (node && node !== c.mesh) node = node.parent;
+      return node === c.mesh;
+    });
+  }
+
+  // Where a fader sits on screen, in pixels, at a given dB value.
+  function faderScreenPoint(f, dB) {
+    const p = f.base.clone();
+    p[FADER_CONFIG.axis] += faderOffsetFor(f, dB);
+    f.mesh.parent.localToWorld(p).project(camera);
+    const rect = renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2((p.x * rect.width) / 2, (-p.y * rect.height) / 2);
+  }
+
+  container.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const control = pickControl(event);
+    if (!control) return;
+    event.preventDefault();
+    drag = { ...control, x: event.clientX, y: event.clientY };
+    if (control.type === 'fader') {
+      drag.slider = document.querySelectorAll('.eq__slider')[control.f.index];
+      if (!drag.slider) { drag = null; return; }
+      drag.start = parseFloat(drag.slider.value);
+      drag.travel = faderScreenPoint(control.f, 12).sub(faderScreenPoint(control.f, -12));
+    }
+    container.setPointerCapture(event.pointerId);
+    container.style.cursor = 'grabbing';
+  });
+
+  container.addEventListener('pointermove', (event) => {
+    if (!drag) {
+      container.style.cursor = pickControl(event) ? 'grab' : '';
+      return;
+    }
+    if (drag.type === 'fader') {
+      const move = new THREE.Vector2(event.clientX - drag.x, event.clientY - drag.y);
+      const t = move.dot(drag.travel) / (drag.travel.lengthSq() || 1);
+      faderLive = true;
+      drag.slider.value = drag.start + t * 24;
+      drag.slider.dispatchEvent(new Event('input', { bubbles: true }));
+      syncFadersFromEQ();
+      return;
+    }
+    // Knobs: drag up or right to increase, sent as arrow key presses.
+    const el = document.querySelector(`[data-knob="${KNOB_SOURCES[drag.i]}"]`);
+    const steps = Math.trunc((event.clientX - drag.x + drag.y - event.clientY) / PIXELS_PER_KNOB_STEP);
+    if (!el || !steps) return;
+    const key = steps > 0 ? 'ArrowUp' : 'ArrowDown';
+    for (let n = 0; n < Math.abs(steps); n++) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+  });
+
+  function endDrag() {
+    drag = null;
+    container.style.cursor = '';
+  }
+  container.addEventListener('pointerup', endDrag);
+  container.addEventListener('pointercancel', endDrag);
+
+  // --- Double-click to reset (model and on-page controls) ------------------
+  function resetFader(slider) {
+    if (!slider) return;
+    faderLive = true;
+    slider.value = 0; // flat
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    syncFadersFromEQ();
+  }
+
+  function resetKnob(el) {
+    const target = knobDefaults[el?.dataset.knob];
+    if (!Number.isFinite(target)) return;
+    const value = () => parseFloat(el.getAttribute('aria-valuenow'));
+    const up = value() < target;
+    const key = up ? 'ArrowUp' : 'ArrowDown';
+    for (let n = 0; n < 1000 && (up ? value() < target : value() > target); n++) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }
+  }
+
+  container.addEventListener('dblclick', (event) => {
+    const control = pickControl(event);
+    if (!control) return;
+    if (control.type === 'fader') {
+      resetFader(document.querySelectorAll('.eq__slider')[control.f.index]);
+    } else {
+      resetKnob(document.querySelector(`[data-knob="${KNOB_SOURCES[control.i]}"]`));
+    }
+  });
+
+  document.addEventListener('dblclick', (event) => {
+    const slider = event.target.closest('.eq__slider');
+    if (slider) resetFader(slider);
+    const knob = event.target.closest('[data-knob]');
+    if (knob) resetKnob(knob);
+  });
+
+  // Stops touch screens from scrolling the page while dragging a control.
+  container.addEventListener('touchstart', (event) => {
+    if (pickControl(event.touches[0])) event.preventDefault();
+  }, { passive: false });
 
   // --- Render loop ---------------------------------------------------------
   function animate() {
@@ -391,6 +803,7 @@ function initVisualizer3D() {
     KNOB_SOURCES.forEach((source) => {
       const el = document.querySelector(`[data-knob="${source}"]`);
       if (!el) console.warn(`visualizer3d.js: no [data-knob="${source}"] element found in the page.`);
+      if (el) knobDefaults[source] = parseFloat(el.getAttribute('aria-valuenow'));
       if (el) observer.observe(el, { attributes: true, attributeFilter: ['aria-valuenow'] });
     });
     syncKnobsFromDOM();

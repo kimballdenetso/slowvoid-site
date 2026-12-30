@@ -215,6 +215,28 @@ function initPanelShortcuts() {
   });
 }
 
+// Space bar plays and pauses, except while typing.
+function initSpacebarPlayback() {
+  const isSpace = (event) =>
+    event.code === 'Space' &&
+    !event.target.closest('textarea, select, [contenteditable="true"], input:not([type="range"])');
+
+  document.addEventListener('keydown', (event) => {
+    if (!isSpace(event) || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    const action = audioEl.paused ? 'play' : 'pause';
+    document.querySelector(`.player [data-action="${action}"]`)?.click();
+  });
+
+  // Stops a focused button from also firing when the key is released.
+  document.addEventListener('keyup', (event) => {
+    if (isSpace(event)) event.preventDefault();
+  });
+}
+
+initSpacebarPlayback();
+
 // Runs one startup step; if it throws, the error is logged with the step's
 // name and the remaining steps still run, so one failure can't take the
 // whole page down.
@@ -229,6 +251,13 @@ function step(name, fn) {
 
 function init() {
   const graph = step('audio graph (EQ / filter / volume)', buildAudioGraph);
+
+  // Lets the 3D background follow the music.
+  window.slowvoidAudio = () => ({
+    analyser: graph && graph.analyserNode,
+    bpm: TRACKS[currentTrackIndex].bpm,
+    playing: !audioEl.paused,
+  });
 
   step('player', () => initPlayer({
     audioEl,
